@@ -21,34 +21,42 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import com.dh.auth.config.CustomerJwtVerifier;
+import com.dh.auth.config.CustomerPrincipal;
 import com.dh.auth.entity.Notification;
 import com.dh.auth.service.NotificationService;
 import com.dh.auth.service.NotificationService.CreateResult;
 import com.dh.auth.service.NotificationService.Inbox;
 
-/** 알림함 HTTP 계약 고정 (gateway#180). */
+/** 알림함 HTTP 계약 고정 (gateway#180, auth.api#82). */
 class NotificationControllerTest {
 
+    private static final String BEARER = "Bearer valid-jwt";
     private static final String CREATE_BODY = "{\"userId\":\"sub-1\",\"type\":\"ORDER_PAID\",\"title\":\"결제 완료\","
             + "\"linkUrl\":\"https://customer.posselect.com/mypage\",\"dedupKey\":\"order-paid:1\"}";
 
     private NotificationService service;
+    private CustomerJwtVerifier verifier;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         service = mock(NotificationService.class);
+        verifier = mock(CustomerJwtVerifier.class);
+        when(verifier.verifyRequest(BEARER, null))
+                .thenReturn(new CustomerPrincipal("sub-1", "u@example.com", "홍길동"));
         mvc = MockMvcBuilders.standaloneSetup(
-                new NotificationController(service), new InternalNotificationController(service)).build();
+                new NotificationController(service, verifier), new InternalNotificationController(service)).build();
     }
 
     @Test
-    @DisplayName("X-User-Id 가 없으면 조회·읽음 전부 401")
-    void 헤더가_없으면_401() throws Exception {
-        mvc.perform(get("/api/auth/notifications")).andExpect(status().isUnauthorized());
-        mvc.perform(get("/api/auth/notifications/unread-count")).andExpect(status().isUnauthorized());
-        mvc.perform(post("/api/auth/notifications/" + UUID.randomUUID() + "/read")).andExpect(status().isUnauthorized());
-        mvc.perform(post("/api/auth/notifications/read-all")).andExpect(status().isUnauthorized());
+    @DisplayName("유효한 JWT 가 없으면(위조 X-User-Id 포함) 조회·읽음 전부 401")
+    void 토큰이_없으면_401() throws Exception {
+        mvc.perform(get("/api/auth/notifications").header("X-User-Id", "sub-1")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/notifications/unread-count").header("X-User-Id", "sub-1")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/auth/notifications/" + UUID.randomUUID() + "/read").header("X-User-Id", "sub-1"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/auth/notifications/read-all").header("X-User-Id", "sub-1")).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -57,14 +65,12 @@ class NotificationControllerTest {
         Notification n = new Notification(1L, "ORDER_PAID", "결제 완료", "주문 #1", "https://x.posselect.com/a", "k");
         when(service.inbox("sub-1", 20)).thenReturn(Optional.of(new Inbox(1, List.of(n))));
 
-        mvc.perform(get("/api/auth/notifications").header("X-User-Id", "sub-1"))
+        mvc.perform(get("/api/auth/notifications").header("Authorization", BEARER))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.unreadCount").value(1))
                 .andExpect(jsonPath("$.items[0].id").value(n.getPublicId().toString()))
                 .andExpect(jsonPath("$.items[0].read").value(false))
                 .andExpect(jsonPath("$.items[0].title").value("결제 완료"))
-                // 시각은 오프셋을 붙여 내보낸다 — 서버(UTC)와 브라우저(KST)의 시간대가 달라, 오프셋 없는 문자열은
-                // 헤더에서 9시간 어긋난 "n시간 전" 이 된다.
                 .andExpect(jsonPath("$.items[0].createdAt")
                         .value(matchesPattern("\\d{4}-\\d{2}-\\d{2}T[\\d:.]+(Z|[+-]\\d{2}:\\d{2})")))
                 .andExpect(jsonPath("$.items[0].memberId").doesNotExist())
@@ -79,9 +85,9 @@ class NotificationControllerTest {
         when(service.markRead("sub-1", mine)).thenReturn(true);
         when(service.markRead("sub-1", notMine)).thenReturn(false);
 
-        mvc.perform(post("/api/auth/notifications/" + mine + "/read").header("X-User-Id", "sub-1"))
+        mvc.perform(post("/api/auth/notifications/" + mine + "/read").header("Authorization", BEARER))
                 .andExpect(status().isNoContent());
-        mvc.perform(post("/api/auth/notifications/" + notMine + "/read").header("X-User-Id", "sub-1"))
+        mvc.perform(post("/api/auth/notifications/" + notMine + "/read").header("Authorization", BEARER))
                 .andExpect(status().isNotFound());
     }
 

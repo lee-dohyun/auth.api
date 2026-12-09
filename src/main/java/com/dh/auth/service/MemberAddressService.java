@@ -14,37 +14,33 @@ import com.dh.auth.entity.Member;
 import com.dh.auth.entity.MemberAddress;
 import com.dh.auth.repository.MemberAddressRepository;
 import com.dh.auth.repository.MemberRepository;
-import com.dh.auth.security.KeycloakClient;
 
-/** 회원 배송지 CRUD. gateway가 검증해 넘겨준 이메일을 기준으로 Member를 찾아 소유권을 확인한다. */
+/** 회원 배송지 CRUD. JWT 재검증으로 확보한 Keycloak sub(불변 식별자)를 기준으로 Member 를 찾아 소유권을 확인한다 (auth.api#82). */
 @Service
 public class MemberAddressService {
 
     private final MemberAddressRepository memberAddressRepository;
     private final MemberRepository memberRepository;
-    private final KeycloakClient keycloakClient;
     private final Messages messages;
 
     public MemberAddressService(
             MemberAddressRepository memberAddressRepository,
             MemberRepository memberRepository,
-            KeycloakClient keycloakClient,
             Messages messages) {
         this.memberAddressRepository = memberAddressRepository;
         this.memberRepository = memberRepository;
-        this.keycloakClient = keycloakClient;
         this.messages = messages;
     }
 
     @Transactional(readOnly = true)
-    public List<MemberAddress> list(String email) {
-        Member member = resolveMember(email);
+    public List<MemberAddress> list(String keycloakUserId) {
+        Member member = resolveMember(keycloakUserId);
         return memberAddressRepository.findByMemberIdOrderByIsDefaultDescCreatedAtDesc(member.getId());
     }
 
     @Transactional
-    public MemberAddress create(String email, CreateAddressRequest request) {
-        Member member = resolveMember(email);
+    public MemberAddress create(String keycloakUserId, CreateAddressRequest request) {
+        Member member = resolveMember(keycloakUserId);
         boolean makeDefault = Boolean.TRUE.equals(request.isDefault())
                 || memberAddressRepository.findByMemberIdAndIsDefaultTrue(member.getId()).isEmpty();
 
@@ -66,8 +62,8 @@ public class MemberAddressService {
     }
 
     @Transactional
-    public MemberAddress update(String email, Long addressId, UpdateAddressRequest request) {
-        MemberAddress address = resolveOwnedAddress(email, addressId);
+    public MemberAddress update(String keycloakUserId, Long addressId, UpdateAddressRequest request) {
+        MemberAddress address = resolveOwnedAddress(keycloakUserId, addressId);
         address.update(
                 request.label(),
                 request.recipientName(),
@@ -79,14 +75,14 @@ public class MemberAddressService {
     }
 
     @Transactional
-    public void delete(String email, Long addressId) {
-        MemberAddress address = resolveOwnedAddress(email, addressId);
+    public void delete(String keycloakUserId, Long addressId) {
+        MemberAddress address = resolveOwnedAddress(keycloakUserId, addressId);
         memberAddressRepository.delete(address);
     }
 
     @Transactional
-    public MemberAddress setDefault(String email, Long addressId) {
-        MemberAddress address = resolveOwnedAddress(email, addressId);
+    public MemberAddress setDefault(String keycloakUserId, Long addressId) {
+        MemberAddress address = resolveOwnedAddress(keycloakUserId, addressId);
         applyDefault(address.getMember().getId(), address);
         return address;
     }
@@ -98,15 +94,14 @@ public class MemberAddressService {
         newDefault.markAsDefault();
     }
 
-    private MemberAddress resolveOwnedAddress(String email, Long addressId) {
-        Member member = resolveMember(email);
+    private MemberAddress resolveOwnedAddress(String keycloakUserId, Long addressId) {
+        Member member = resolveMember(keycloakUserId);
         return memberAddressRepository.findByIdAndMemberId(addressId, member.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, messages.get("address.notFound")));
     }
 
-    private Member resolveMember(String email) {
-        KeycloakClient.UserInfo user = keycloakClient.findUser(email);
-        return memberRepository.findByKeycloakUserId(user.id())
+    private Member resolveMember(String keycloakUserId) {
+        return memberRepository.findByKeycloakUserId(keycloakUserId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, messages.get("member.notFound")));
     }
 }

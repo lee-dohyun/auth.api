@@ -435,6 +435,54 @@ public class KeycloakClient {
         return new com.dh.auth.dto.AuthDtos.MeResponse(finalEmail, finalName);
     }
 
+    /**
+     * Keycloak sub(불변 식별자)로 이메일/이름/비밀번호 중 값이 있는 항목만 갱신한다 (auth.api#82).
+     * 이메일 조회 단계를 거치지 않으므로 소유자 키를 불변 sub 로 유지한다.
+     */
+    public com.dh.auth.dto.AuthDtos.MeResponse updateUserById(
+            String userId,
+            String currentEmail,
+            String currentName,
+            String newEmail,
+            String newName,
+            String newPassword) {
+        String token = serviceAccountToken();
+
+        Map<String, Object> fields = new java.util.HashMap<>();
+        if (newEmail != null && !newEmail.isBlank()) {
+            fields.put("email", newEmail);
+            fields.put("username", newEmail);
+        }
+        if (newName != null && !newName.isBlank()) {
+            fields.put("firstName", newName);
+        }
+        if (!fields.isEmpty()) {
+            restClient.put()
+                    .uri("/admin/realms/{realm}/users/{id}", realm, userId)
+                    .header("Authorization", "Bearer " + token)
+                    .body(fields)
+                    .retrieve()
+                    .toBodilessEntity();
+        }
+
+        if (newPassword != null && !newPassword.isBlank()) {
+            Map<String, Object> credential = Map.of(
+                    "type", "password",
+                    "value", newPassword,
+                    "temporary", false);
+            restClient.put()
+                    .uri("/admin/realms/{realm}/users/{id}/reset-password", realm, userId)
+                    .header("Authorization", "Bearer " + token)
+                    .body(credential)
+                    .retrieve()
+                    .toBodilessEntity();
+        }
+
+        String finalEmail = (newEmail != null && !newEmail.isBlank()) ? newEmail : currentEmail;
+        String finalName = (newName != null && !newName.isBlank()) ? newName : currentName;
+        return new com.dh.auth.dto.AuthDtos.MeResponse(finalEmail, finalName);
+    }
+
     /** Keycloak Admin API로 사용자를 완전히 삭제한다. */
     public void deleteUser(String email) {
         String token = serviceAccountToken();

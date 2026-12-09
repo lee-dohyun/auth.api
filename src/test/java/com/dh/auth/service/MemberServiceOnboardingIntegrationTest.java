@@ -1,6 +1,8 @@
 package com.dh.auth.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.util.UUID;
@@ -15,6 +17,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.dh.auth.config.CustomerJwtVerifier;
+import com.dh.auth.config.CustomerPrincipal;
 import com.dh.auth.config.Messages;
 import com.dh.auth.controller.OnboardingController;
 import com.dh.auth.dto.AuthDtos.OnboardingRequest;
@@ -107,11 +111,15 @@ class MemberServiceOnboardingIntegrationTest {
         String phone = "+821055550006";
         memberService.createMemberForSocialLogin(sub);
         verificationRepository.save(new PhoneVerification(null, phone));
-        OnboardingController controller = new OnboardingController(memberService, phoneVerificationService, messages);
+        CustomerJwtVerifier verifier = mock(CustomerJwtVerifier.class);
+        when(verifier.verifyRequest("Bearer test-jwt", null))
+                .thenReturn(new CustomerPrincipal(sub, "user@example.com", "테스터"));
+        OnboardingController controller =
+                new OnboardingController(memberService, phoneVerificationService, messages, verifier);
         OnboardingRequest request = new OnboardingRequest(phone, true, true, true);
 
-        assertThat(controller.complete(sub, request).getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(controller.complete(sub, request).getStatusCode())
+        assertThat(controller.complete("Bearer test-jwt", null, request).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(controller.complete("Bearer test-jwt", null, request).getStatusCode())
                 .as("이미 마친 회원의 재전송은 인증 확인보다 먼저 성공으로 답해야 한다")
                 .isEqualTo(HttpStatus.OK);
 

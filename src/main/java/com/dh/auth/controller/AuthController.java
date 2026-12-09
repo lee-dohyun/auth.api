@@ -1,8 +1,5 @@
 package com.dh.auth.controller;
 
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.HttpClientErrorException;
 
+import com.dh.auth.config.CustomerJwtVerifier;
+import com.dh.auth.config.CustomerPrincipal;
 import com.dh.auth.dto.AuthDtos.ErrorResponse;
 import com.dh.auth.dto.AuthDtos.FindIdRequest;
 import com.dh.auth.dto.AuthDtos.FindIdResponse;
@@ -54,6 +53,7 @@ public class AuthController {
     private final PhoneVerificationService phoneVerificationService;
     private final MemberService memberService;
     private final MemberPurgeService memberPurgeService;
+    private final CustomerJwtVerifier customerJwtVerifier;
 
     public AuthController(
             KeycloakClient keycloakClient,
@@ -61,12 +61,14 @@ public class AuthController {
             PhoneVerificationService phoneVerificationService,
             MemberService memberService,
             MemberPurgeService memberPurgeService,
+            CustomerJwtVerifier customerJwtVerifier,
             @Value("${app.cookie-domain}") String cookieDomain) {
         this.keycloakClient = keycloakClient;
         this.emailVerificationService = emailVerificationService;
         this.phoneVerificationService = phoneVerificationService;
         this.memberService = memberService;
         this.memberPurgeService = memberPurgeService;
+        this.customerJwtVerifier = customerJwtVerifier;
         this.cookieDomain = cookieDomain;
     }
 
@@ -331,28 +333,25 @@ public class AuthController {
      */
     @DeleteMapping("/api/auth/me")
     public ResponseEntity<Void> deleteMe(
-            @RequestHeader(value = "X-User-Email", required = false) String email) {
-        if (email == null) {
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @CookieValue(value = ACCESS_TOKEN_COOKIE, required = false) String accessToken) {
+        CustomerPrincipal principal = customerJwtVerifier.verifyRequest(authorization, accessToken);
+        if (principal == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
         // 로컬 파기를 먼저 한다. Keycloak 을 먼저 지우면 sub 를 못 찾아 로컬 개인정보가 고아로 남는다.
-        String keycloakUserId = null;
+        String keycloakUserId = principal.userId();
         try {
-            keycloakUserId = keycloakClient.findUser(email).id();
             memberPurgeService.purgeLocalData(keycloakUserId);
         } catch (Exception e) {
-            log.warn("로컬 회원 개인정보 파기 중 오류 발생: email={}", maskEmail(email), e);
+            log.warn("로컬 회원 개인정보 파기 중 오류 발생: sub={}", keycloakUserId, e);
         }
 
         try {
-            if (keycloakUserId != null) {
-                keycloakClient.deleteUserById(keycloakUserId);
-            } else {
-                keycloakClient.deleteUser(email);
-            }
+            keycloakClient.deleteUserById(keycloakUserId);
         } catch (Exception e) {
-            log.warn("Keycloak 사용자 삭제 중 오류 발생: email={}", maskEmail(email), e);
+            log.warn("Keycloak 사용자 삭제 중 오류 발생: sub={}", keycloakUserId, e);
         }
 
         return ResponseEntity.ok()
@@ -393,29 +392,36 @@ public class AuthController {
     }
 
     /**
-     * gateway가 Keycloak 토큰을 검증한 뒤 넣어주는 헤더를 그대로 신뢰해서 사용자 정보를 돌려준다.
-     * (gateway를 거치지 않고 auth-api에 직접 호출하는 경우 헤더가 없으므로 401)
+     * Keycloak customer realm JWT 서명·만료·issuer 를 백엔드에서 직접 재검증해 사용자 정보를 돌려준다
+     * (auth.api#82). 게이트웨이 주입 헤더만 실은 위조 호출은 401 로 거부된다.
      */
     @GetMapping("/api/auth/me")
     public ResponseEntity<MeResponse> me(
-            @RequestHeader(value = "X-User-Email", required = false) String email,
-            @RequestHeader(value = "X-User-Name", required = false) String name) {
-        if (email == null) {
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @CookieValue(value = ACCESS_TOKEN_COOKIE, required = false) String accessToken) {
+        CustomerPrincipal principal = customerJwtVerifier.verifyRequest(authorization, accessToken);
+        if (principal == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        String decodedName = name == null ? null : URLDecoder.decode(name, StandardCharsets.UTF_8);
-        return ResponseEntity.ok(new MeResponse(email, decodedName));
+        return ResponseEntity.ok(new MeResponse(principal.email(), principal.name()));
     }
 
     @PutMapping("/api/auth/me")
     public ResponseEntity<MeResponse> updateMe(
-            @RequestHeader(value = "X-User-Email", required = false) String currentEmail,
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @CookieValue(value = ACCESS_TOKEN_COOKIE, required = false) String accessToken,
             @RequestBody UpdateMeRequest request) {
-        if (currentEmail == null) {
+        CustomerPrincipal principal = customerJwtVerifier.verifyRequest(authorization, accessToken);
+        if (principal == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        MeResponse updated = keycloakClient.updateUser(
-                currentEmail, request.email(), request.name(), request.password());
+        MeResponse updated = keycloakClient.updateUserById(
+                principal.userId(),
+                principal.email(),
+                principal.name(),
+                request.email(),
+                request.name(),
+                request.password());
         return ResponseEntity.ok(updated);
     }
 }

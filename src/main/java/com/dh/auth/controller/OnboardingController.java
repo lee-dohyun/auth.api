@@ -6,12 +6,15 @@ import java.util.Optional;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.dh.auth.config.CustomerJwtVerifier;
+import com.dh.auth.config.CustomerPrincipal;
 import com.dh.auth.config.Messages;
 import com.dh.auth.dto.AuthDtos.ErrorResponse;
 import com.dh.auth.dto.AuthDtos.OnboardingRequest;
@@ -31,31 +34,41 @@ import jakarta.validation.Valid;
  * <p>"온보딩이 필요한가"는 별도 플래그 없이 <b>본인 인증 전화번호가 비어 있는가</b>로 판정한다 — 일반 가입은
  * 전화번호 없이는 성립하지 않으므로, 비어 있다는 것 자체가 온보딩을 안 거쳤다는 뜻이다.
  *
- * <p>회원은 게이트웨이가 주입한 {@code X-User-Id}(Keycloak sub)로만 식별한다. 로그인 후에만 부르는 경로라
- * gateway {@code PUBLIC_EXACT_PATHS} 등록 대상이 아니다(등록하면 헤더가 주입되지 않아 항상 401 이 된다).
+ * <p>회원은 JWT 서명 재검증으로 확보한 Keycloak {@code sub} 로만 식별한다(auth.api#82). 로그인 후에만 부르는
+ * 경로라 gateway {@code PUBLIC_EXACT_PATHS} 등록 대상이 아니다.
  */
 @Validated
 @RestController
 public class OnboardingController {
 
+    private static final String ACCESS_TOKEN_COOKIE = "ACCESS_TOKEN";
+
     private final MemberService memberService;
     private final PhoneVerificationService phoneVerificationService;
     private final Messages messages;
+    private final CustomerJwtVerifier customerJwtVerifier;
 
     public OnboardingController(
-            MemberService memberService, PhoneVerificationService phoneVerificationService, Messages messages) {
+            MemberService memberService,
+            PhoneVerificationService phoneVerificationService,
+            Messages messages,
+            CustomerJwtVerifier customerJwtVerifier) {
         this.memberService = memberService;
         this.phoneVerificationService = phoneVerificationService;
         this.messages = messages;
+        this.customerJwtVerifier = customerJwtVerifier;
     }
 
     /** 온보딩이 남았는지 조회. 로컬 회원 행이 없는 sub 는 404. */
     @GetMapping("/api/auth/onboarding")
-    public ResponseEntity<?> status(@RequestHeader(value = "X-User-Id", required = false) String userId) {
-        if (userId == null || userId.isBlank()) {
+    public ResponseEntity<?> status(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @CookieValue(value = ACCESS_TOKEN_COOKIE, required = false) String accessToken) {
+        CustomerPrincipal principal = customerJwtVerifier.verifyRequest(authorization, accessToken);
+        if (principal == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        return memberService.isOnboardingRequired(userId)
+        return memberService.isOnboardingRequired(principal.userId())
                 .map(required -> ResponseEntity.ok(Map.of("required", required)))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
@@ -70,11 +83,14 @@ public class OnboardingController {
      */
     @PostMapping("/api/auth/onboarding")
     public ResponseEntity<?> complete(
-            @RequestHeader(value = "X-User-Id", required = false) String userId,
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @CookieValue(value = ACCESS_TOKEN_COOKIE, required = false) String accessToken,
             @Valid @RequestBody OnboardingRequest request) {
-        if (userId == null || userId.isBlank()) {
+        CustomerPrincipal principal = customerJwtVerifier.verifyRequest(authorization, accessToken);
+        if (principal == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        String userId = principal.userId();
         if (!Boolean.TRUE.equals(request.agreeTerms()) || !Boolean.TRUE.equals(request.agreePrivacy())) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new ErrorResponse("AGREEMENTS_REQUIRED"));
         }
