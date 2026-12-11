@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.dh.auth.audit.AdminAuditLogger;
 import com.dh.auth.config.AdminAuthInterceptor;
 import com.dh.auth.config.AdminPrincipal;
 import com.dh.auth.dto.AdminMemberDtos.MemberDeleteResponse;
@@ -46,14 +47,17 @@ public class AdminMemberController {
     private final KeycloakClient keycloakClient;
     private final MemberRepository memberRepository;
     private final MemberPurgeService memberPurgeService;
+    private final AdminAuditLogger adminAuditLogger;
 
     public AdminMemberController(
             KeycloakClient keycloakClient,
             MemberRepository memberRepository,
-            MemberPurgeService memberPurgeService) {
+            MemberPurgeService memberPurgeService,
+            AdminAuditLogger adminAuditLogger) {
         this.keycloakClient = keycloakClient;
         this.memberRepository = memberRepository;
         this.memberPurgeService = memberPurgeService;
+        this.adminAuditLogger = adminAuditLogger;
     }
 
     /**
@@ -64,12 +68,19 @@ public class AdminMemberController {
     public MemberListResponse list(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
-            @RequestParam(required = false) String search) {
+            @RequestParam(required = false) String search,
+            @RequestAttribute(name = AdminAuthInterceptor.PRINCIPAL_ATTRIBUTE, required = false)
+            AdminPrincipal admin) {
         int safeSize = Math.clamp(size, 1, 100);
         int first = Math.max(page, 0) * safeSize;
 
         List<KeycloakClient.AdminUserSummary> users = keycloakClient.listUsers(first, safeSize, search);
         List<MemberSummary> items = users.stream().map(this::toSummary).toList();
+        boolean hasSearch = search != null && !search.isBlank();
+        // 검색어는 이름·이메일·연락처 등 개인정보일 수 있어 감사 요약에 원문을 넣지 않는다.
+        adminAuditLogger.record(admin, "MEMBER_LIST_VIEW", "MEMBER", null,
+                "page=" + Math.max(page, 0) + ", size=" + safeSize
+                        + ", hasSearch=" + hasSearch + ", resultCount=" + items.size());
         return new MemberListResponse(items, keycloakClient.countUsers(search), Math.max(page, 0), safeSize);
     }
 
@@ -102,11 +113,18 @@ public class AdminMemberController {
 
         log.info("관리자 회원 파기: sub={} by={} keycloakDeleted={} local(addr={}, grade={}, phone={})",
                 keycloakUserId,
-                admin == null ? "unknown" : admin.email(),
+                admin == null ? "unknown" : admin.actorId(),
                 keycloakDeleted,
                 purged.addresses(),
                 purged.gradeHistories(),
                 purged.phoneVerifications());
+
+        adminAuditLogger.record(admin, "MEMBER_DELETE", "MEMBER", keycloakUserId,
+                "keycloakDeleted=" + keycloakDeleted
+                        + ", localMemberExisted=" + purged.memberExisted()
+                        + ", addresses=" + purged.addresses()
+                        + ", gradeHistories=" + purged.gradeHistories()
+                        + ", phoneVerifications=" + purged.phoneVerifications());
 
         return ResponseEntity.ok(new MemberDeleteResponse(
                 keycloakUserId,

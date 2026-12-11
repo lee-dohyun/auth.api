@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.dh.auth.audit.AdminAuditLogger;
 import com.dh.auth.config.AdminAuthInterceptor;
 import com.dh.auth.config.AdminPrincipal;
 import com.dh.auth.dto.AdminMemberGradeDtos.GradeAdjustRequest;
@@ -48,9 +49,11 @@ import com.dh.auth.service.AdminMemberGradeService;
 public class AdminMemberGradeController {
 
     private final AdminMemberGradeService service;
+    private final AdminAuditLogger adminAuditLogger;
 
-    public AdminMemberGradeController(AdminMemberGradeService service) {
+    public AdminMemberGradeController(AdminMemberGradeService service, AdminAuditLogger adminAuditLogger) {
         this.service = service;
+        this.adminAuditLogger = adminAuditLogger;
     }
 
     @GetMapping("/member-grades")
@@ -60,25 +63,47 @@ public class AdminMemberGradeController {
 
     /** 새로 만들면 201, 같은 내용이 이미 있으면(재시도) 200. */
     @PostMapping("/member-grades")
-    public ResponseEntity<GradePolicy> createPolicy(@RequestBody GradePolicyCreateRequest request) {
+    public ResponseEntity<GradePolicy> createPolicy(
+            @RequestBody GradePolicyCreateRequest request,
+            @RequestAttribute(name = AdminAuthInterceptor.PRINCIPAL_ATTRIBUTE, required = false)
+            AdminPrincipal admin) {
         GradePolicyCreateResult result = service.createPolicy(request);
+        adminAuditLogger.record(admin, "GRADE_POLICY_CREATE", "GRADE_POLICY", result.policy().code(),
+                "created=" + result.created() + ", sortOrder=" + result.policy().sortOrder());
         return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(result.policy());
     }
 
     @PutMapping("/member-grades/{code}")
-    public GradePolicy updatePolicy(@PathVariable String code, @RequestBody GradePolicyUpdateRequest request) {
-        return service.updatePolicy(code, request);
+    public GradePolicy updatePolicy(
+            @PathVariable String code,
+            @RequestBody GradePolicyUpdateRequest request,
+            @RequestAttribute(name = AdminAuthInterceptor.PRINCIPAL_ATTRIBUTE, required = false)
+            AdminPrincipal admin) {
+        GradePolicy policy = service.updatePolicy(code, request);
+        adminAuditLogger.record(admin, "GRADE_POLICY_UPDATE", "GRADE_POLICY", code,
+                "sortOrder=" + policy.sortOrder());
+        return policy;
     }
 
     @DeleteMapping("/member-grades/{code}")
-    public ResponseEntity<Void> deletePolicy(@PathVariable String code) {
+    public ResponseEntity<Void> deletePolicy(
+            @PathVariable String code,
+            @RequestAttribute(name = AdminAuthInterceptor.PRINCIPAL_ATTRIBUTE, required = false)
+            AdminPrincipal admin) {
         service.deletePolicy(code);
+        adminAuditLogger.record(admin, "GRADE_POLICY_DELETE", "GRADE_POLICY", code, "deleted");
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/members/{keycloakUserId}/grade")
-    public MemberGradeDetail memberGrade(@PathVariable String keycloakUserId) {
-        return service.getMemberGrade(keycloakUserId);
+    public MemberGradeDetail memberGrade(
+            @PathVariable String keycloakUserId,
+            @RequestAttribute(name = AdminAuthInterceptor.PRINCIPAL_ATTRIBUTE, required = false)
+            AdminPrincipal admin) {
+        MemberGradeDetail detail = service.getMemberGrade(keycloakUserId);
+        adminAuditLogger.record(admin, "MEMBER_GRADE_VIEW", "MEMBER", keycloakUserId,
+                "currentGrade=" + (detail.grade() != null ? detail.grade().code() : "none"));
+        return detail;
     }
 
     @PutMapping("/members/{keycloakUserId}/grade")
@@ -87,7 +112,17 @@ public class AdminMemberGradeController {
             @RequestBody GradeAdjustRequest request,
             @RequestAttribute(name = AdminAuthInterceptor.PRINCIPAL_ATTRIBUTE, required = false)
             AdminPrincipal admin) {
-        return service.adjustMemberGrade(keycloakUserId, request, admin == null ? "unknown" : admin.email());
+        GradeAdjustResponse response = service.adjustMemberGrade(
+                keycloakUserId, request, admin == null ? "unknown" : admin.actorId());
+        String currentGrade = response.member() != null && response.member().grade() != null
+                ? response.member().grade().code() : request.gradeCode();
+        boolean locked = response.member() != null && response.member().lock() != null
+                && response.member().lock().locked();
+        adminAuditLogger.record(admin, "MEMBER_GRADE_ADJUST", "MEMBER", keycloakUserId,
+                "changed=" + response.changed()
+                        + ", targetGrade=" + currentGrade
+                        + ", locked=" + locked);
+        return response;
     }
 
     /** 등급 고정 해제(auth.api#49). 등급은 그대로 두고 다음 정기 재산정부터 다시 계산되게 한다. */
@@ -96,7 +131,13 @@ public class AdminMemberGradeController {
             @PathVariable String keycloakUserId,
             @RequestAttribute(name = AdminAuthInterceptor.PRINCIPAL_ATTRIBUTE, required = false)
             AdminPrincipal admin) {
-        return service.releaseGradeLock(keycloakUserId, admin == null ? "unknown" : admin.email());
+        GradeAdjustResponse response = service.releaseGradeLock(
+                keycloakUserId, admin == null ? "unknown" : admin.actorId());
+        String currentGrade = response.member() != null && response.member().grade() != null
+                ? response.member().grade().code() : "none";
+        adminAuditLogger.record(admin, "MEMBER_GRADE_LOCK_RELEASE", "MEMBER", keycloakUserId,
+                "changed=" + response.changed() + ", grade=" + currentGrade + ", locked=false");
+        return response;
     }
 
     /** 거부 사유는 {@code {"error": 코드, "message": 설명}} 으로 돌려준다 — 화면이 코드로 문구를 고른다. */
