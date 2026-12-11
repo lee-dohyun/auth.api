@@ -48,7 +48,8 @@ import com.dh.auth.service.AdminMemberGradeService;
 class AdminMemberGradeControllerTest {
 
     private final AdminMemberGradeService service = mock(AdminMemberGradeService.class);
-    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new AdminMemberGradeController(service)).build();
+    private final com.dh.auth.audit.AdminAuditLogger auditLogger = mock(com.dh.auth.audit.AdminAuditLogger.class);
+    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new AdminMemberGradeController(service, auditLogger)).build();
 
     private static final GradePolicy SILVER =
             new GradePolicy("SILVER", "실버", new BigDecimal("2.00"), new BigDecimal("300000.00"), 2, false);
