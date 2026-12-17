@@ -68,7 +68,8 @@ class AuthAndAddressJwtSecurityTest {
                 memberPurgeService,
                 verifier,
                 mock(Messages.class),
-                ".posselect.com");
+                ".posselect.com",
+                "https://customer.posselect.com");
         MemberAddressController addressController = new MemberAddressController(memberAddressService, verifier);
 
         mvc = MockMvcBuilders.standaloneSetup(authController, addressController).build();

@@ -14,8 +14,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClientException;
 
 import com.dh.auth.config.CustomerJwtVerifier;
 import com.dh.auth.config.CustomerPrincipal;
@@ -37,6 +39,7 @@ import com.dh.auth.service.MemberPurgeService;
 import com.dh.auth.service.MemberService;
 import com.dh.auth.service.PhoneVerificationService;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 @Validated
@@ -49,6 +52,7 @@ public class AuthController {
     private static final String REFRESH_TOKEN_PATH = "/api/auth";
 
     private final String cookieDomain;
+    private final String frontendBaseUrl;
     private final KeycloakClient keycloakClient;
     private final EmailVerificationService emailVerificationService;
     private final PhoneVerificationService phoneVerificationService;
@@ -65,7 +69,8 @@ public class AuthController {
             MemberPurgeService memberPurgeService,
             CustomerJwtVerifier customerJwtVerifier,
             Messages messages,
-            @Value("${app.cookie-domain}") String cookieDomain) {
+            @Value("${app.cookie-domain}") String cookieDomain,
+            @Value("${app.frontend-base-url:}") String frontendBaseUrl) {
         this.keycloakClient = keycloakClient;
         this.emailVerificationService = emailVerificationService;
         this.phoneVerificationService = phoneVerificationService;
@@ -74,6 +79,7 @@ public class AuthController {
         this.customerJwtVerifier = customerJwtVerifier;
         this.messages = messages;
         this.cookieDomain = cookieDomain;
+        this.frontendBaseUrl = frontendBaseUrl;
     }
 
     @PostMapping("/api/auth/signup")
@@ -143,33 +149,37 @@ public class AuthController {
 
     @GetMapping("/api/auth/callback")
     public ResponseEntity<?> callback(
-            @org.springframework.web.bind.annotation.RequestParam("code") String code,
-            @org.springframework.web.bind.annotation.RequestParam("state") String state,
+            @RequestParam(value = "code", required = false) String code,
+            @RequestParam(value = "state", required = false) String state,
+            @RequestParam(value = "error", required = false) String error,
             @CookieValue(value = "oauth_state", required = false) String stateCookie,
-            jakarta.servlet.http.HttpServletRequest request) {
+            HttpServletRequest request) {
 
-        if (stateCookie == null || !stateCookie.equals(state)) {
-            log.warn("소셜 로그인 콜백 state 불일치 — CSRF 의심 또는 만료된 요청");
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
+        if (error != null && !error.isBlank()) {
+            String reason = "access_denied".equalsIgnoreCase(error.trim()) ? "access_denied" : "oauth_error";
+            log.warn("소셜 로그인 콜백 OAuth 에러 반환 - reason={}", reason);
+            return redirectToAuthError(reason);
         }
 
-        String scheme = request.getHeader("X-Forwarded-Proto") != null ? request.getHeader("X-Forwarded-Proto") : request.getScheme();
-        String host = request.getHeader("X-Forwarded-Host") != null ? request.getHeader("X-Forwarded-Host") : request.getServerName();
-        String port = request.getHeader("X-Forwarded-Port");
-        if (port != null && !port.equals("80") && !port.equals("443")) {
-            host = host + ":" + port;
-        } else if (port == null && request.getServerPort() != 80 && request.getServerPort() != 443) {
-            host = host + ":" + request.getServerPort();
+        if (code == null || code.isBlank()
+                || state == null || state.isBlank()
+                || stateCookie == null || !stateCookie.equals(state)) {
+            log.warn("소셜 로그인 콜백 state 불일치 또는 code 누락 — CSRF 의심 또는 만료된 요청");
+            return redirectToAuthError("invalid_state");
         }
 
-        String redirectUri = scheme + "://" + host + "/api/auth/callback";
+        String redirectUri = resolveCallbackRedirectUri(request);
 
         KeycloakClient.TokenResponse token;
         try {
             token = keycloakClient.authorizationCodeGrant(code, redirectUri);
         } catch (HttpClientErrorException e) {
-            log.error("Failed to get token from Keycloak using code. Response: {}", e.getResponseBodyAsString(), e);
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+            log.error("Failed to get token from Keycloak. redirectUri={}, status={}, response={}",
+                    redirectUri, e.getStatusCode(), e.getResponseBodyAsString(), e);
+            return redirectToAuthError("token_exchange_failed");
+        } catch (RestClientException e) {
+            log.error("Failed to call Keycloak token endpoint. redirectUri={}", redirectUri, e);
+            return redirectToAuthError("token_exchange_failed");
         }
 
         // 액세스 토큰으로 사용자 정보 조회 후 로컬 Member 엔티티가 없으면 생성 (최초 로그인)
@@ -187,7 +197,7 @@ public class AuthController {
             }
         } catch (Exception e) {
             log.error("소셜 로그인 사용자 동기화 실패", e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            return redirectToAuthError("sync_failed");
         }
 
         ResponseCookie accessCookie = ResponseCookie.from(ACCESS_TOKEN_COOKIE, token.accessToken())
@@ -200,19 +210,98 @@ public class AuthController {
                 .build();
 
         ResponseCookie refreshCookie = refreshCookie(token.refreshToken(), token.refreshExpiresInSeconds());
-        ResponseCookie clearedState = ResponseCookie.from("oauth_state", "")
-                .path("/")
-                .maxAge(0)
-                .sameSite("Lax")
-                .secure(true)
-                .build();
 
         return ResponseEntity.status(HttpStatus.FOUND)
                 .header("Location", landingPath)
                 .header("Set-Cookie", accessCookie.toString())
                 .header("Set-Cookie", refreshCookie.toString())
-                .header("Set-Cookie", clearedState.toString())
+                .header("Set-Cookie", clearedOAuthStateCookie().toString())
                 .build();
+    }
+
+    private ResponseEntity<Void> redirectToAuthError(String reason) {
+        String base = stripTrailingSlash(frontendBaseUrl);
+        String location = base.isEmpty()
+                ? "/auth/error?reason=" + reason
+                : base + "/auth/error?reason=" + reason;
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .header("Location", location)
+                .header("Set-Cookie", clearedOAuthStateCookie().toString())
+                .build();
+    }
+
+    private ResponseCookie clearedOAuthStateCookie() {
+        return ResponseCookie.from("oauth_state", "")
+                .path("/")
+                .maxAge(0)
+                .sameSite("Lax")
+                .secure(true)
+                .build();
+    }
+
+    /**
+     * Keycloak 토큰 교환에 사용할 redirect_uri 를 결정한다 (auth.api#90).
+     *
+     * <p>운영 환경에서는 {@code app.frontend-base-url}({@code FRONTEND_BASE_URL})을 단일 기준(canonical)으로
+     * 사용해 프록시 헤더 누락으로 내부 포트(8080)가 섞이는 문제를 원천 차단한다.
+     * 로컬 개발 등 {@code frontend-base-url}이 비어 있는 경우에만 {@code X-Forwarded-*} 헤더로 폴백한다.
+     */
+    private String resolveCallbackRedirectUri(HttpServletRequest request) {
+        String base = stripTrailingSlash(frontendBaseUrl);
+        if (!base.isEmpty()) {
+            return base + "/api/auth/callback";
+        }
+
+        String forwardedProto = firstHeaderToken(request.getHeader("X-Forwarded-Proto"));
+        String forwardedHost = firstHeaderToken(request.getHeader("X-Forwarded-Host"));
+        String forwardedPort = firstHeaderToken(request.getHeader("X-Forwarded-Port"));
+
+        String scheme = forwardedProto != null ? forwardedProto : request.getScheme();
+        String host;
+        if (forwardedHost != null) {
+            host = stripDefaultPort(forwardedHost);
+            if (!host.contains(":") && forwardedPort != null
+                    && !forwardedPort.equals("80") && !forwardedPort.equals("443")) {
+                host = host + ":" + forwardedPort;
+            }
+        } else {
+            host = request.getServerName();
+            int port = request.getServerPort();
+            if (port != 80 && port != 443) {
+                host = host + ":" + port;
+            }
+        }
+        return scheme + "://" + host + "/api/auth/callback";
+    }
+
+    private static String stripTrailingSlash(String url) {
+        if (url == null) {
+            return "";
+        }
+        String trimmed = url.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed;
+    }
+
+    private static String firstHeaderToken(String header) {
+        if (header == null || header.isBlank()) {
+            return null;
+        }
+        int comma = header.indexOf(',');
+        String token = (comma >= 0 ? header.substring(0, comma) : header).trim();
+        return token.isEmpty() ? null : token;
+    }
+
+    private static String stripDefaultPort(String host) {
+        if (host.endsWith(":80")) {
+            return host.substring(0, host.length() - 3);
+        }
+        if (host.endsWith(":443")) {
+            return host.substring(0, host.length() - 4);
+        }
+        return host;
     }
 
     @PostMapping("/api/auth/login")
