@@ -96,6 +96,21 @@ class AdminAuthInterceptorTest {
     }
 
     @Test
+    @DisplayName("1:1 고객 문의 API(/api/admin/inquiries)도 MEMBER_MANAGER/SYSTEM_ADMIN 은 통과, 다른 역할은 403 (gateway#335)")
+    void 고객_문의_관리_API도_역할을_본다() throws Exception {
+        givenToken(new AdminPrincipal("member@posselect.com", Set.of("MEMBER_MANAGER")));
+        assertThat(interceptor.preHandle(
+                request("GET", "/api/admin/inquiries"), new MockHttpServletResponse(), null)).isTrue();
+        assertThat(interceptor.preHandle(
+                request("PATCH", "/api/admin/inquiries/1/answer"), new MockHttpServletResponse(), null)).isTrue();
+
+        givenToken(new AdminPrincipal("order@posselect.com", Set.of("ORDER_MANAGER")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertThat(interceptor.preHandle(request("GET", "/api/admin/inquiries"), response, null)).isFalse();
+        assertThat(response.getStatus()).isEqualTo(403);
+    }
+
+    @Test
     @DisplayName("PATH_ROLES에 등록되지 않은 관리 경로는 통과가 아니라 거부된다 (설정 누락 fail-closed)")
     void 미등록_경로는_거부된다() throws Exception {
         givenToken(new AdminPrincipal("root@posselect.com", Set.of("SYSTEM_ADMIN")));
