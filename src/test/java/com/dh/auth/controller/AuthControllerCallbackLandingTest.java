@@ -60,7 +60,8 @@ class AuthControllerCallbackLandingTest {
                         mock(MemberPurgeService.class),
                         mock(CustomerJwtVerifier.class),
                         mock(Messages.class),
-                        ".posselect.com"))
+                        ".posselect.com",
+                        "https://customer.posselect.com"))
                 .build();
     }
 
