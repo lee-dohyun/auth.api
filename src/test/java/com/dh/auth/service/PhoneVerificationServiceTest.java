@@ -22,10 +22,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.dh.auth.entity.PhoneOtpAttempt;
+import com.dh.auth.repository.MemberRepository;
 import com.dh.auth.repository.PhoneOtpAttemptRepository;
 import com.dh.auth.repository.PhoneVerificationRepository;
 import com.dh.auth.service.PhoneVerificationService.OtpCooldownException;
 import com.dh.auth.service.PhoneVerificationService.OtpVerificationException;
+import com.dh.auth.service.PhoneVerificationService.PhoneAlreadyInUseException;
 import com.dh.auth.service.PhoneVerificationService.SmsNotConfiguredException;
 import com.dh.auth.service.sms.SmsProvider;
 import com.dh.auth.service.sms.SmsSendGuard;
@@ -39,6 +41,9 @@ class PhoneVerificationServiceTest {
 
     @Mock
     private PhoneVerificationRepository verificationRepository;
+
+    @Mock
+    private MemberRepository memberRepository;
 
     @Mock
     private SmsProvider smsProvider;
@@ -101,15 +106,33 @@ class PhoneVerificationServiceTest {
     }
 
     @Test
-    @DisplayName("쿨타임 이전에 다시 OTP를 요청하면 예외가 발생한다.")
+    @DisplayName("쿨타임 이전에 다시 OTP를 요청하면 남은 초와 함께 예외가 발생한다.")
     void sendOtp_BeforeCooldown() {
         // given
         when(smsProvider.isConfigured()).thenReturn(true);
         PhoneOtpAttempt existingAttempt = new PhoneOtpAttempt(TEST_PHONE, "123456", LocalDateTime.now().plusMinutes(5));
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                existingAttempt, "lastSentAt", LocalDateTime.now().minusSeconds(25));
         when(otpAttemptRepository.findByPhoneNumber(TEST_PHONE)).thenReturn(Optional.of(existingAttempt));
 
         // when & then
-        assertThrows(OtpCooldownException.class, () -> phoneVerificationService.sendOtp(TEST_PHONE));
+        OtpCooldownException thrown =
+                assertThrows(OtpCooldownException.class, () -> phoneVerificationService.sendOtp(TEST_PHONE));
+        assertThat(thrown.getCooldownSeconds()).isBetween(34L, 36L);
+        verify(otpAttemptRepository, never()).save(any());
+        verify(smsProvider, never()).sendSms(any(), any());
+    }
+
+    @Test
+    @DisplayName("이미 가입된 휴대폰 번호로 OTP를 요청하면 PhoneAlreadyInUseException이 발생하고 발송하지 않는다.")
+    void sendOtp_AlreadyInUse_ThrowsAndDoesNotSend() {
+        // given
+        when(smsProvider.isConfigured()).thenReturn(true);
+        when(memberRepository.existsByCurrentPhoneNumber(TEST_PHONE)).thenReturn(true);
+
+        // when & then
+        assertThrows(PhoneAlreadyInUseException.class, () -> phoneVerificationService.sendOtp(TEST_PHONE));
+        verify(otpAttemptRepository, never()).findByPhoneNumber(any());
         verify(otpAttemptRepository, never()).save(any());
         verify(smsProvider, never()).sendSms(any(), any());
     }

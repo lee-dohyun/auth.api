@@ -1,5 +1,6 @@
 package com.dh.auth.controller;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
@@ -14,6 +15,7 @@ import com.dh.auth.dto.AuthDtos.VerifyPhoneOtpRequest;
 import com.dh.auth.service.PhoneVerificationService;
 import com.dh.auth.service.PhoneVerificationService.OtpCooldownException;
 import com.dh.auth.service.PhoneVerificationService.OtpVerificationException;
+import com.dh.auth.service.PhoneVerificationService.PhoneAlreadyInUseException;
 import com.dh.auth.service.PhoneVerificationService.SmsNotConfiguredException;
 import com.dh.auth.service.sms.SmsSendGuard.GloballyThrottledException;
 import com.dh.auth.service.sms.SmsSendGuard.PerNumberDailyLimitException;
@@ -36,8 +38,12 @@ public class PhoneController {
     public ResponseEntity<?> sendOtp(@Valid @RequestBody SendPhoneOtpRequest request) {
         try {
             phoneVerificationService.sendOtp(request.phoneNumber());
+        } catch (PhoneAlreadyInUseException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(new ErrorResponse(messages.get(e.getMessageKey())));
         } catch (OtpCooldownException e) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header(HttpHeaders.RETRY_AFTER, String.valueOf(e.getCooldownSeconds()))
                     .body(new ErrorResponse(messages.get(e.getMessageKey(), e.getMessageArgs())));
         } catch (PerNumberDailyLimitException e) {
             // 이 번호가 하루 몫을 다 쓴 것 — 시간이 지나면 풀리므로 쿨다운과 같은 429다.

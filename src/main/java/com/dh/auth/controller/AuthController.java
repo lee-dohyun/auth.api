@@ -19,6 +19,7 @@ import org.springframework.web.client.HttpClientErrorException;
 
 import com.dh.auth.config.CustomerJwtVerifier;
 import com.dh.auth.config.CustomerPrincipal;
+import com.dh.auth.config.Messages;
 import com.dh.auth.dto.AuthDtos.ErrorResponse;
 import com.dh.auth.dto.AuthDtos.FindIdRequest;
 import com.dh.auth.dto.AuthDtos.FindIdResponse;
@@ -54,6 +55,7 @@ public class AuthController {
     private final MemberService memberService;
     private final MemberPurgeService memberPurgeService;
     private final CustomerJwtVerifier customerJwtVerifier;
+    private final Messages messages;
 
     public AuthController(
             KeycloakClient keycloakClient,
@@ -62,6 +64,7 @@ public class AuthController {
             MemberService memberService,
             MemberPurgeService memberPurgeService,
             CustomerJwtVerifier customerJwtVerifier,
+            Messages messages,
             @Value("${app.cookie-domain}") String cookieDomain) {
         this.keycloakClient = keycloakClient;
         this.emailVerificationService = emailVerificationService;
@@ -69,6 +72,7 @@ public class AuthController {
         this.memberService = memberService;
         this.memberPurgeService = memberPurgeService;
         this.customerJwtVerifier = customerJwtVerifier;
+        this.messages = messages;
         this.cookieDomain = cookieDomain;
     }
 
@@ -77,6 +81,10 @@ public class AuthController {
         if (!phoneVerificationService.isRecentlyVerified(request.phoneNumber())) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(new ErrorResponse("PHONE_NOT_VERIFIED"));
+        }
+        if (memberService.existsByPhoneNumber(request.phoneNumber())) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(new ErrorResponse(messages.get("onboarding.phoneInUse")));
         }
 
         boolean alreadyExists = keycloakClient.createUser(request.email(), request.name(), request.password());

@@ -20,6 +20,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import com.dh.auth.config.CustomerJwtVerifier;
+import com.dh.auth.config.Messages;
 import com.dh.auth.security.KeycloakClient;
 import com.dh.auth.service.EmailVerificationService;
 import com.dh.auth.service.MemberPurgeService;
@@ -58,6 +59,7 @@ class AuthControllerCallbackLandingTest {
                         memberService,
                         mock(MemberPurgeService.class),
                         mock(CustomerJwtVerifier.class),
+                        mock(Messages.class),
                         ".posselect.com"))
                 .build();
     }

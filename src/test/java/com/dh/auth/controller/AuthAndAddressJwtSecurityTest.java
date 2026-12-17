@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import com.dh.auth.config.CustomerJwtVerifier;
 import com.dh.auth.config.CustomerPrincipal;
+import com.dh.auth.config.Messages;
 import com.dh.auth.dto.AuthDtos.MeResponse;
 import com.dh.auth.security.KeycloakClient;
 import com.dh.auth.service.EmailVerificationService;
@@ -66,6 +67,7 @@ class AuthAndAddressJwtSecurityTest {
                 mock(MemberService.class),
                 memberPurgeService,
                 verifier,
+                mock(Messages.class),
                 ".posselect.com");
         MemberAddressController addressController = new MemberAddressController(memberAddressService, verifier);
 

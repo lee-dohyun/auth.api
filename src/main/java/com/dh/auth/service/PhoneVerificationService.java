@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.dh.auth.entity.PhoneOtpAttempt;
 import com.dh.auth.entity.PhoneVerification;
+import com.dh.auth.repository.MemberRepository;
 import com.dh.auth.repository.PhoneOtpAttemptRepository;
 import com.dh.auth.repository.PhoneVerificationRepository;
 import com.dh.auth.service.sms.SmsProvider;
@@ -50,6 +51,7 @@ public class PhoneVerificationService {
 
     private final PhoneOtpAttemptRepository otpAttemptRepository;
     private final PhoneVerificationRepository verificationRepository;
+    private final MemberRepository memberRepository;
     private final SmsProvider smsProvider;
     private final SmsSendGuard smsSendGuard;
     private final SecureRandom random = new SecureRandom();
@@ -57,10 +59,12 @@ public class PhoneVerificationService {
     public PhoneVerificationService(
             PhoneOtpAttemptRepository otpAttemptRepository,
             PhoneVerificationRepository verificationRepository,
+            MemberRepository memberRepository,
             SmsProvider smsProvider,
             SmsSendGuard smsSendGuard) {
         this.otpAttemptRepository = otpAttemptRepository;
         this.verificationRepository = verificationRepository;
+        this.memberRepository = memberRepository;
         this.smsProvider = smsProvider;
         this.smsSendGuard = smsSendGuard;
     }
@@ -83,6 +87,21 @@ public class PhoneVerificationService {
 
         public Object[] getMessageArgs() {
             return new Object[] {cooldownSeconds};
+        }
+
+        public long getCooldownSeconds() {
+            return cooldownSeconds;
+        }
+    }
+
+    /** 이미 다른 계정에 연결되어 있는 휴대폰 번호로 OTP를 요청한 경우. */
+    public static class PhoneAlreadyInUseException extends RuntimeException {
+        public PhoneAlreadyInUseException() {
+            super("onboarding.phoneInUse");
+        }
+
+        public String getMessageKey() {
+            return "onboarding.phoneInUse";
         }
     }
 
@@ -134,12 +153,20 @@ public class PhoneVerificationService {
         }
 
         String normalized = normalize(phoneNumber);
+        if (memberRepository.existsByCurrentPhoneNumber(normalized)) {
+            throw new PhoneAlreadyInUseException();
+        }
         LocalDateTime now = LocalDateTime.now();
         String code = generateCode();
 
         PhoneOtpAttempt attempt = otpAttemptRepository.findByPhoneNumber(normalized).orElse(null);
-        if (attempt != null && Duration.between(attempt.getLastSentAt(), now).compareTo(RESEND_COOLDOWN) < 0) {
-            throw new OtpCooldownException(RESEND_COOLDOWN.toSeconds());
+        if (attempt != null) {
+            Duration elapsed = Duration.between(attempt.getLastSentAt(), now);
+            if (elapsed.compareTo(RESEND_COOLDOWN) < 0) {
+                long remainingMillis = RESEND_COOLDOWN.minus(elapsed).toMillis();
+                long remainingSeconds = Math.max(1L, (remainingMillis + 999) / 1000);
+                throw new OtpCooldownException(remainingSeconds);
+            }
         }
 
         // 쿨다운 다음, 상태를 건드리기 전에 상한을 본다. 순서가 뒤집히면 재발송을 연타하는 정상
