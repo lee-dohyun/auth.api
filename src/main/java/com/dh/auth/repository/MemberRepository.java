@@ -1,5 +1,7 @@
 package com.dh.auth.repository;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -22,5 +24,12 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
      */
     @Query("select m.currentGrade from Member m where m.keycloakUserId = :keycloakUserId")
     Optional<MemberGrade> findCurrentGradeByKeycloakUserId(@Param("keycloakUserId") String keycloakUserId);
+
+    /**
+     * 관리자 회원 목록 등에서 {@code currentGrade} 까지 한 번에 가져온다(N+1 및
+     * {@code open-in-view: false} 환경의 {@code LazyInitializationException} 방지).
+     */
+    @Query("select m from Member m left join fetch m.currentGrade where m.keycloakUserId in :keycloakUserIds")
+    List<Member> findAllByKeycloakUserIdInWithGrade(@Param("keycloakUserIds") Collection<String> keycloakUserIds);
 
 }
