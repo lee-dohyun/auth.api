@@ -80,6 +80,13 @@ self-hosted runner(`k3s-home`)가 `kubectl set image deployment/auth-api -n cust
 - **회원가입**: ① 휴대폰이 최근 인증됐는지 검사(아니면 400 `PHONE_NOT_VERIFIED`) → ② Keycloak 계정 생성
   (로컬 `members`에 연동 안 된 "좀비" 계정이 있으면 지우고 재생성) → ③ `Member` + 기본 등급 + 전화번호 연결
   → ④ 인증 메일 발송. ③~④에서 예외가 나면 **Keycloak 계정을 삭제해 롤백**한다(커밋 `eb28498`).
+- **비밀번호 정책 위반** (gateway#327): Keycloak 렐름 `passwordPolicy` 를 어기면 Keycloak 이 400 을 준다.
+  `KeycloakClient` 가 이를 `PasswordPolicyViolationException`(rule=`MIN_LENGTH`/`NOT_USERNAME`/`NOT_EMAIL`/`OTHER`)으로
+  바꾸고 `PasswordPolicyExceptionHandler` 가 400 `{error, code:"PASSWORD_POLICY_VIOLATION", rule, minLength}` 로 응답한다
+  (가입·비밀번호 재설정·`PUT /api/auth/me` 공통). **Keycloak 22 는 사용자 생성 요청에 비밀번호를 실으면 규칙 없이
+  "Password policy not met" 만 주므로**, 가입은 계정 생성 → `reset-password` 로 비밀번호 설정을 나눠 부르고 실패하면
+  방금 만든 계정을 지운다. 비밀번호 설정을 Admin API 로 직접 부르는 새 코드는 `setPassword()` 를 거칠 것.
+  실제 Keycloak 로 고정한 테스트: `KeycloakPasswordPolicyIntegrationTest`(운영 Keycloak 을 올리면 이미지 태그도 같이).
 - **이메일 인증 / 비밀번호 재설정**: Keycloak 기본 메일 대신 자체 토큰을 Keycloak 사용자 속성에 저장한다
   (`emailVerificationToken` 24시간, `passwordResetToken` 1시간). 메일은 `spring-boot-starter-mail`로 보내고
   링크는 `app.frontend-base-url`을 가리킨다. 이메일 존재 여부를 노출하지 않기 위해
