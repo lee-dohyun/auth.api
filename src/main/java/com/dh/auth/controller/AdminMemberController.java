@@ -4,7 +4,11 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -75,7 +79,17 @@ public class AdminMemberController {
         int first = Math.max(page, 0) * safeSize;
 
         List<KeycloakClient.AdminUserSummary> users = keycloakClient.listUsers(first, safeSize, search);
-        List<MemberSummary> items = users.stream().map(this::toSummary).toList();
+        List<String> userIds = users.stream()
+                .map(KeycloakClient.AdminUserSummary::id)
+                .filter(Objects::nonNull)
+                .toList();
+        Map<String, Member> localBySub = userIds.isEmpty()
+                ? Map.of()
+                : memberRepository.findAllByKeycloakUserIdInWithGrade(userIds).stream()
+                        .collect(Collectors.toMap(Member::getKeycloakUserId, Function.identity(), (a, b) -> a));
+        List<MemberSummary> items = users.stream()
+                .map(user -> toSummary(user, localBySub.get(user.id())))
+                .toList();
         boolean hasSearch = search != null && !search.isBlank();
         // 검색어는 이름·이메일·연락처 등 개인정보일 수 있어 감사 요약에 원문을 넣지 않는다.
         adminAuditLogger.record(admin, "MEMBER_LIST_VIEW", "MEMBER", null,
@@ -135,17 +149,19 @@ public class AdminMemberController {
                 purged.phoneVerifications()));
     }
 
-    private MemberSummary toSummary(KeycloakClient.AdminUserSummary user) {
-        Optional<Member> local = memberRepository.findByKeycloakUserId(user.id());
+    private MemberSummary toSummary(KeycloakClient.AdminUserSummary user, Member local) {
+        String gradeName = (local != null && local.getCurrentGrade() != null)
+                ? local.getCurrentGrade().getName()
+                : null;
         return new MemberSummary(
                 user.id(),
                 user.email(),
                 user.name(),
                 user.emailVerified(),
                 user.enabled(),
-                local.isPresent(),
-                local.map(m -> m.getCurrentGrade().getName()).orElse(null),
-                local.map(Member::getCreatedAt).orElse(null),
+                local != null,
+                gradeName,
+                local != null ? local.getCreatedAt() : null,
                 toLocalDateTime(user.createdTimestamp()));
     }
 
