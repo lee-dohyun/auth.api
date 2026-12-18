@@ -164,6 +164,12 @@ public class KeycloakClient {
      * Keycloak Admin API로 사용자를 생성한다. 이메일 중복이면 true를 반환(호출부에서 409 처리).
      * emailVerified는 false로 시작 — 인증 토큰 발급/메일 발송은 호출부가 이어서
      * issueVerificationToken()을 호출해서 처리한다(재발송과 로직을 공유하기 위해 분리).
+     *
+     * <p>계정 생성과 비밀번호 설정을 <b>두 번에 나눠</b> 부른다(gateway#327). Keycloak 22 는 생성 요청에
+     * 비밀번호를 같이 실으면 정책 위반을 규칙 없이 "Password policy not met" 으로만 알려 주기 때문이다.
+     * 비밀번호 설정이 실패하면 방금 만든 계정을 지워 예전의 "한 번에 생성" 과 같은 결과(계정 없음)로 되돌린다.
+     *
+     * @throws PasswordPolicyViolationException 렐름 비밀번호 정책 위반(계정은 남지 않는다)
      */
     public boolean createUser(String email, String name, String password) {
         String token = serviceAccountToken();
@@ -173,23 +179,57 @@ public class KeycloakClient {
                 "email", email,
                 "firstName", name == null || name.isBlank() ? email : name,
                 "enabled", true,
-                "emailVerified", false,
-                "credentials", java.util.List.of(Map.of(
-                        "type", "password",
-                        "value", password,
-                        "temporary", false)));
+                "emailVerified", false);
 
+        java.net.URI location;
         try {
-            restClient.post()
+            location = restClient.post()
                     .uri("/admin/realms/{realm}/users", realm)
                     .header("Authorization", "Bearer " + token)
                     .body(user)
                     .retrieve()
-                    .toBodilessEntity();
-            return false;
+                    .toBodilessEntity()
+                    .getHeaders()
+                    .getLocation();
         } catch (HttpClientErrorException e) {
             if (e.getStatusCode().value() == 409) {
                 return true;
+            }
+            throw e;
+        }
+
+        String userId = location != null
+                ? location.getPath().substring(location.getPath().lastIndexOf('/') + 1)
+                : (String) findUserByEmail(email, token).get("id");
+        try {
+            setPassword(token, userId, password);
+        } catch (RuntimeException e) {
+            deleteUserById(userId);
+            throw e;
+        }
+        return false;
+    }
+
+    /**
+     * 비밀번호 자격증명을 설정한다. 렐름 비밀번호 정책 위반(400)은 규칙이 구분된
+     * {@link PasswordPolicyViolationException} 으로 바꾸고, 그 밖의 오류는 그대로 던진다.
+     */
+    private void setPassword(String token, String userId, String newPassword) {
+        Map<String, Object> credential = Map.of(
+                "type", "password",
+                "value", newPassword,
+                "temporary", false);
+        try {
+            restClient.put()
+                    .uri("/admin/realms/{realm}/users/{id}/reset-password", realm, userId)
+                    .header("Authorization", "Bearer " + token)
+                    .body(credential)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (HttpClientErrorException e) {
+            PasswordPolicyViolationException violation = PasswordPolicyViolationException.from(e);
+            if (violation != null) {
+                throw violation;
             }
             throw e;
         }
@@ -309,16 +349,8 @@ public class KeycloakClient {
             return false;
         }
 
-        Map<String, Object> credential = Map.of(
-                "type", "password",
-                "value", newPassword,
-                "temporary", false);
-        restClient.put()
-                .uri("/admin/realms/{realm}/users/{id}/reset-password", realm, userId)
-                .header("Authorization", "Bearer " + token)
-                .body(credential)
-                .retrieve()
-                .toBodilessEntity();
+        // 정책 위반이면 여기서 예외가 나고 아래 토큰 삭제까지 가지 않는다 — 같은 링크로 다시 시도할 수 있다.
+        setPassword(token, userId, newPassword);
 
         Map<String, Object> clearAttrs = Map.of("attributes", Map.of());
         restClient.put()
@@ -448,6 +480,12 @@ public class KeycloakClient {
             String newPassword) {
         String token = serviceAccountToken();
 
+        // 비밀번호를 먼저 바꾼다(gateway#327): 정책 위반으로 거부될 때 이메일·이름만 바뀐 채 오류가 나는
+        // 부분 반영을 막기 위해서다.
+        if (newPassword != null && !newPassword.isBlank()) {
+            setPassword(token, userId, newPassword);
+        }
+
         Map<String, Object> fields = new java.util.HashMap<>();
         if (newEmail != null && !newEmail.isBlank()) {
             fields.put("email", newEmail);
@@ -461,19 +499,6 @@ public class KeycloakClient {
                     .uri("/admin/realms/{realm}/users/{id}", realm, userId)
                     .header("Authorization", "Bearer " + token)
                     .body(fields)
-                    .retrieve()
-                    .toBodilessEntity();
-        }
-
-        if (newPassword != null && !newPassword.isBlank()) {
-            Map<String, Object> credential = Map.of(
-                    "type", "password",
-                    "value", newPassword,
-                    "temporary", false);
-            restClient.put()
-                    .uri("/admin/realms/{realm}/users/{id}/reset-password", realm, userId)
-                    .header("Authorization", "Bearer " + token)
-                    .body(credential)
                     .retrieve()
                     .toBodilessEntity();
         }
