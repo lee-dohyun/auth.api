@@ -18,14 +18,15 @@ public interface BusinessInquiryRepository
     /**
      * 같은 request_id 가 이미 있으면 아무것도 하지 않는다. 동시에 두 번 들어와도 한 행만 생기고,
      * 다른 제약 위반(CHECK·NOT NULL)은 중복으로 삼키지 않고 그대로 예외가 된다.
+     * 동의한 요청만 여기까지 오므로 접수 시각이 곧 개인정보 동의 시각이다.
      */
     @Modifying
     @Query(nativeQuery = true, value = """
             INSERT INTO business_inquiries
                 (public_id, request_id, type, company_name, contact_name, phone, email, content,
-                 status, created_at, updated_at)
+                 status, privacy_consented_at, created_at, updated_at)
             VALUES (:publicId, :requestId, :type, :companyName, :contactName, :phone, :email, :content,
-                 'RECEIVED', :now, :now)
+                 'RECEIVED', :now, :now, :now)
             ON CONFLICT (request_id) DO NOTHING
             """)
     int insertIfAbsent(

@@ -22,6 +22,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -80,7 +81,8 @@ class BusinessInquiryIntegrationTest {
     private static String body(UUID requestId, String type, String phone, String email, String website) {
         return """
                 {"requestId":"%s","type":"%s","companyName":"테스트상사","contactName":"홍길동",
-                 "phone":"%s","email":"%s","content":"첫 줄\\n둘째 줄","website":"%s"}
+                 "phone":"%s","email":"%s","content":"첫 줄\\n둘째 줄","website":"%s",
+                 "privacyConsent":true}
                 """.formatted(requestId, type, phone, email, website);
     }
 
@@ -111,13 +113,15 @@ class BusinessInquiryIntegrationTest {
                 .containsEntry("status", "RECEIVED");
         assertThat(jdbc.queryForObject("SELECT public_id FROM business_inquiries", UUID.class).version())
                 .isEqualTo(7);
+        assertThat(jdbc.queryForObject(
+                "SELECT privacy_consented_at = created_at FROM business_inquiries", Boolean.class)).isTrue();
     }
 
     @Test
     @DisplayName("같은 requestId 로 동시에 여러 번 보내도 한 건만 저장되고 같은 접수 번호를 받는다")
     void 멱등성() throws Exception {
         var request = new CreateBusinessInquiryRequest(UUID.randomUUID(), BusinessInquiryType.ADVERTISING,
-                "테스트상사", "홍길동", "010-1234-5678", "hong@example.com", "문의", null);
+                "테스트상사", "홍길동", "010-1234-5678", "hong@example.com", "문의", null, true);
         Callable<UUID> submit = () -> service.create(request).getPublicId();
 
         Set<UUID> publicIds = new java.util.HashSet<>();
@@ -143,6 +147,20 @@ class BusinessInquiryIntegrationTest {
         mvc.perform(post("/api/business-inquiries").contentType(MediaType.APPLICATION_JSON)
                         .content(body(UUID.randomUUID(), "ADVERTISING", phone, email, website)))
                 .andExpect(status().isBadRequest());
+        assertThat(rows()).isZero();
+    }
+
+    @ParameterizedTest(name = "privacyConsent={0}")
+    @ValueSource(strings = {"false", "null", "(없음)"})
+    void 개인정보_수집에_동의하지_않으면_400_이고_저장하지_않는다(String consent) throws Exception {
+        String valid = validBody(UUID.randomUUID(), "PARTNERSHIP");
+        String body = consent.equals("(없음)")
+                ? valid.replaceFirst(",\\s*\"privacyConsent\":true", "")
+                : valid.replace("\"privacyConsent\":true", "\"privacyConsent\":" + consent);
+        assertThat(body).isNotEqualTo(valid);
+        mvc.perform(post("/api/business-inquiries").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.privacyConsent").exists());
         assertThat(rows()).isZero();
     }
 

@@ -7,6 +7,7 @@ import com.dh.auth.entity.BusinessInquiry;
 import com.dh.auth.entity.BusinessInquiryStatus;
 import com.dh.auth.entity.BusinessInquiryType;
 
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -26,6 +27,7 @@ public final class BusinessInquiryDtos {
      * @param requestId 폼이 제출마다 만드는 멱등성 키
      * @param phone     회사 대표번호·내선도 받아야 해서 휴대폰 전용 {@code ValidPhoneNumber} 를 쓰지 않는다
      * @param website   honeypot. 화면에서 숨긴 칸이라 사람은 채우지 않는다 — 값이 있으면 자동 제출로 보고 400
+     * @param privacyConsent 개인정보 수집·이용 동의. {@code true} 가 아니면(빠져도) 400
      */
     public record CreateBusinessInquiryRequest(
             @NotNull UUID requestId,
@@ -36,7 +38,8 @@ public final class BusinessInquiryDtos {
             @NotBlank @Email @Size(max = 254) @Pattern(regexp = SINGLE_LINE) String email,
             // NUL 은 Postgres TEXT 에 저장할 수 없어 500 이 된다.
             @NotBlank @Size(max = 5000) @Pattern(regexp = "[^\\x00]*") String content,
-            @Size(max = 0) String website) {
+            @Size(max = 0) String website,
+            @NotNull @AssertTrue Boolean privacyConsent) {
     }
 
     /** 접수 확인. 누구나 부르는 API 라 입력한 개인정보를 되돌려 주지 않는다. */

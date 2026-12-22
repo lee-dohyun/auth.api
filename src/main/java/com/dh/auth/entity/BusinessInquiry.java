@@ -55,6 +55,10 @@ public class BusinessInquiry {
     @Column(name = "status", nullable = false, length = 16)
     private BusinessInquiryStatus status;
 
+    /** 개인정보 수집·이용에 동의한 시각. 동의 절차가 생기기 전 문의는 {@code null} 이다. */
+    @Column(name = "privacy_consented_at", updatable = false)
+    private Instant privacyConsentedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
