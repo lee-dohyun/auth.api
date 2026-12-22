@@ -111,6 +111,22 @@ class AdminAuthInterceptorTest {
     }
 
     @Test
+    @DisplayName("입점·광고 문의 API(/api/admin/business-inquiries)는 PARTNER/SYSTEM_ADMIN 만 통과한다 (gateway#412)")
+    void 사업_문의_관리_API도_역할을_본다() throws Exception {
+        for (String role : new String[] { "PARTNER", "SYSTEM_ADMIN" }) {
+            givenToken(new AdminPrincipal("staff@posselect.com", Set.of(role)));
+            assertThat(interceptor.preHandle(request("GET", "/api/admin/business-inquiries"),
+                    new MockHttpServletResponse(), null)).isTrue();
+        }
+
+        givenToken(new AdminPrincipal("member@posselect.com", Set.of("MEMBER_MANAGER")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertThat(interceptor.preHandle(
+                request("PATCH", "/api/admin/business-inquiries/x/status"), response, null)).isFalse();
+        assertThat(response.getStatus()).isEqualTo(403);
+    }
+
+    @Test
     @DisplayName("PATH_ROLES에 등록되지 않은 관리 경로는 통과가 아니라 거부된다 (설정 누락 fail-closed)")
     void 미등록_경로는_거부된다() throws Exception {
         givenToken(new AdminPrincipal("root@posselect.com", Set.of("SYSTEM_ADMIN")));
