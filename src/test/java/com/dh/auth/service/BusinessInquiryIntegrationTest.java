@@ -10,7 +10,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -22,6 +24,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -39,6 +42,7 @@ import com.dh.auth.config.AdminJwtVerifier;
 import com.dh.auth.config.AdminPrincipal;
 import com.dh.auth.config.OrderApiClient;
 import com.dh.auth.dto.BusinessInquiryDtos.CreateBusinessInquiryRequest;
+import com.dh.auth.entity.BusinessInquiryStatus;
 import com.dh.auth.entity.BusinessInquiryType;
 import com.dh.auth.security.KeycloakClient;
 
@@ -80,7 +84,8 @@ class BusinessInquiryIntegrationTest {
     private static String body(UUID requestId, String type, String phone, String email, String website) {
         return """
                 {"requestId":"%s","type":"%s","companyName":"테스트상사","contactName":"홍길동",
-                 "phone":"%s","email":"%s","content":"첫 줄\\n둘째 줄","website":"%s"}
+                 "phone":"%s","email":"%s","content":"첫 줄\\n둘째 줄","website":"%s",
+                 "privacyConsent":true}
                 """.formatted(requestId, type, phone, email, website);
     }
 
@@ -111,13 +116,15 @@ class BusinessInquiryIntegrationTest {
                 .containsEntry("status", "RECEIVED");
         assertThat(jdbc.queryForObject("SELECT public_id FROM business_inquiries", UUID.class).version())
                 .isEqualTo(7);
+        assertThat(jdbc.queryForObject(
+                "SELECT privacy_consented_at = created_at FROM business_inquiries", Boolean.class)).isTrue();
     }
 
     @Test
     @DisplayName("같은 requestId 로 동시에 여러 번 보내도 한 건만 저장되고 같은 접수 번호를 받는다")
     void 멱등성() throws Exception {
         var request = new CreateBusinessInquiryRequest(UUID.randomUUID(), BusinessInquiryType.ADVERTISING,
-                "테스트상사", "홍길동", "010-1234-5678", "hong@example.com", "문의", null);
+                "테스트상사", "홍길동", "010-1234-5678", "hong@example.com", "문의", null, true);
         Callable<UUID> submit = () -> service.create(request).getPublicId();
 
         Set<UUID> publicIds = new java.util.HashSet<>();
@@ -143,6 +150,20 @@ class BusinessInquiryIntegrationTest {
         mvc.perform(post("/api/business-inquiries").contentType(MediaType.APPLICATION_JSON)
                         .content(body(UUID.randomUUID(), "ADVERTISING", phone, email, website)))
                 .andExpect(status().isBadRequest());
+        assertThat(rows()).isZero();
+    }
+
+    @ParameterizedTest(name = "privacyConsent={0}")
+    @ValueSource(strings = {"false", "null", "(없음)"})
+    void 개인정보_수집에_동의하지_않으면_400_이고_저장하지_않는다(String consent) throws Exception {
+        String valid = validBody(UUID.randomUUID(), "PARTNERSHIP");
+        String body = consent.equals("(없음)")
+                ? valid.replaceFirst(",\\s*\"privacyConsent\":true", "")
+                : valid.replace("\"privacyConsent\":true", "\"privacyConsent\":" + consent);
+        assertThat(body).isNotEqualTo(valid);
+        mvc.perform(post("/api/business-inquiries").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.privacyConsent").exists());
         assertThat(rows()).isZero();
     }
 
@@ -204,5 +225,54 @@ class BusinessInquiryIntegrationTest {
     @DisplayName("토큰이 없으면 관리 API 는 403 이다")
     void 관리_API_인가() throws Exception {
         mvc.perform(get("/api/admin/business-inquiries")).andExpect(status().isForbidden());
+    }
+
+    private void insertInquiry(String company, String status, String completedAt) {
+        jdbc.update("""
+                INSERT INTO business_inquiries (public_id, request_id, type, company_name, contact_name, phone,
+                    email, content, status, completed_at, created_at, updated_at)
+                VALUES (gen_random_uuid(), gen_random_uuid(), 'PARTNERSHIP', ?, '홍길동', '02-1234-5678',
+                    'hong@example.com', '문의', ?, ?::timestamptz, '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z')
+                """, company, status, completedAt);
+    }
+
+    @Test
+    @DisplayName("처리 완료 후 1년이 된 문의만 지운다 — 1초라도 모자라거나 완료가 아니면 아무리 오래돼도 남긴다")
+    void 보유_기간이_지난_문의_삭제() {
+        Instant now = Instant.parse("2028-03-01T00:00:00Z");
+        insertInquiry("1년 넘음", "COMPLETED", "2026-12-31T00:00:00Z");
+        insertInquiry("정확히 1년", "COMPLETED", "2027-03-01T00:00:00Z");
+        insertInquiry("1초 모자람", "COMPLETED", "2027-03-01T00:00:01Z");
+        insertInquiry("접수", "RECEIVED", null);
+        insertInquiry("검토 중", "REVIEWING", null);
+        insertInquiry("다시 연 문의", "REVIEWING", "2020-01-01T00:00:00Z");
+        insertInquiry("완료 시각 없음", "COMPLETED", null);
+
+        assertThat(service.purgeExpired(now)).isEqualTo(2);
+        assertThat(jdbc.queryForList("SELECT company_name FROM business_inquiries ORDER BY id", String.class))
+                .containsExactly("1초 모자람", "접수", "검토 중", "다시 연 문의", "완료 시각 없음");
+        assertThat(service.purgeExpired(now)).isZero();
+    }
+
+    @Test
+    @DisplayName("완료하면 완료 시각이 남고, 다시 열면 지워지며, 다시 완료하면 새로 센다")
+    void 완료_시각_기록() {
+        insertInquiry("문의", "RECEIVED", null);
+        UUID publicId = jdbc.queryForObject("SELECT public_id FROM business_inquiries", UUID.class);
+        String completedAt = "SELECT completed_at IS NOT NULL AND completed_at = updated_at FROM business_inquiries";
+
+        service.changeStatus(publicId, BusinessInquiryStatus.COMPLETED);
+        assertThat(jdbc.queryForObject(completedAt, Boolean.class)).isTrue();
+        Instant first = jdbc.queryForObject("SELECT completed_at FROM business_inquiries", Timestamp.class).toInstant();
+        // 같은 상태를 다시 골라도 보유 기간이 늘어나지 않는다.
+        service.changeStatus(publicId, BusinessInquiryStatus.COMPLETED);
+        assertThat(jdbc.queryForObject("SELECT completed_at FROM business_inquiries", Timestamp.class).toInstant())
+                .isEqualTo(first);
+
+        service.changeStatus(publicId, BusinessInquiryStatus.REVIEWING);
+        assertThat(jdbc.queryForObject("SELECT completed_at IS NULL FROM business_inquiries", Boolean.class)).isTrue();
+        service.changeStatus(publicId, BusinessInquiryStatus.COMPLETED);
+        assertThat(jdbc.queryForObject("SELECT completed_at FROM business_inquiries", Timestamp.class).toInstant())
+                .isAfter(first);
     }
 }

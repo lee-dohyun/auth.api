@@ -1,6 +1,7 @@
 package com.dh.auth.service;
 
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,6 +24,9 @@ import com.dh.auth.repository.BusinessInquiryRepository;
 public class BusinessInquiryService {
 
     private static final int MAX_PAGE_SIZE = 100;
+    /** 개인정보처리방침에 적은 보유 기간: 처리 완료 후 1년. 바꾸려면 처리방침과 폼 안내문도 같이 바꾼다. */
+    private static final int RETENTION_YEARS = 1;
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     private final BusinessInquiryRepository repository;
 
@@ -83,5 +87,11 @@ public class BusinessInquiryService {
             }
             return new StatusChange(inquiry, previous);
         });
+    }
+
+    /** 처리 완료 후 1년이 지난 문의를 지운다. 완료되지 않은 문의는 오래돼도 지우지 않는다. */
+    @Transactional
+    public int purgeExpired(Instant now) {
+        return repository.deleteCompletedAtOrBefore(now.atZone(KST).minusYears(RETENTION_YEARS).toInstant());
     }
 }
