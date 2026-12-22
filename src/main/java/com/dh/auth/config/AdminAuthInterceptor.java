@@ -44,7 +44,9 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
             "/api/admin/business-inquiries", new String[] { "PARTNER", "SYSTEM_ADMIN" },
             // 공지사항·FAQ 관리(gateway#417). 고객 안내라 1:1 문의와 같은 역할이 맡는다.
             "/api/admin/notices", new String[] { "MEMBER_MANAGER", "SYSTEM_ADMIN" },
-            "/api/admin/faqs", new String[] { "MEMBER_MANAGER", "SYSTEM_ADMIN" });
+            "/api/admin/faqs", new String[] { "MEMBER_MANAGER", "SYSTEM_ADMIN" },
+            // 감사 기록 조회(gateway#416). 기록 대상인 담당자 역할에는 열지 않는다.
+            "/api/admin/audit-logs", new String[] { "SYSTEM_ADMIN" });
 
     private final AdminJwtVerifier verifier;
 
