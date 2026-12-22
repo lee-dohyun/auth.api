@@ -17,6 +17,7 @@ import com.dh.auth.service.PhoneVerificationService.OtpCooldownException;
 import com.dh.auth.service.PhoneVerificationService.OtpVerificationException;
 import com.dh.auth.service.PhoneVerificationService.PhoneAlreadyInUseException;
 import com.dh.auth.service.PhoneVerificationService.SmsNotConfiguredException;
+import com.dh.auth.service.sms.SmsSendFailedException;
 import com.dh.auth.service.sms.SmsSendGuard.GloballyThrottledException;
 import com.dh.auth.service.sms.SmsSendGuard.PerNumberDailyLimitException;
 
@@ -57,6 +58,10 @@ public class PhoneController {
             // 이 사용자가 뭘 잘못한 게 아니라 서비스가 스스로 발송을 멈춘 것 — 역시 503이다.
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(new ErrorResponse(messages.get(e.getMessageKey())));
+        } catch (SmsSendFailedException e) {
+            // 벤더가 발송을 거절한 것(키 비활성·잔액 부족·네트워크). 원인은 SolapiSmsProvider 가 이미 로그로 남긴다.
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(new ErrorResponse(messages.get("otp.serviceUnavailable")));
         }
         return ResponseEntity.ok().build();
     }
