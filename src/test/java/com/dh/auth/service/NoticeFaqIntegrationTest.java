@@ -102,8 +102,8 @@ class NoticeFaqIntegrationTest {
     void 이관한_글_공개_조회() throws Exception {
         mvc.perform(get("/api/notices"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].publicId", contains("9", "7", "6", "4", "2", "1")))
-                .andExpect(jsonPath("$[0].postedOn").value("2026-08-20"))
+                .andExpect(jsonPath("$[*].publicId", contains("10", "9", "7", "6", "4", "2", "1")))
+                .andExpect(jsonPath("$[0].postedOn").value("2026-12-22"))
                 .andExpect(jsonPath("$[0].body").doesNotExist());
         mvc.perform(get("/api/notices/7"))
                 .andExpect(status().isOk())
@@ -132,9 +132,9 @@ class NoticeFaqIntegrationTest {
                 "SELECT public_id FROM notices WHERE request_id = ?", String.class, requestId);
         assertThat(UUID.fromString(publicId).version()).isEqualTo(7);
         mvc.perform(get("/api/notices/" + publicId)).andExpect(status().isNotFound());
-        mvc.perform(get("/api/notices")).andExpect(jsonPath("$", hasSize(6)));
+        mvc.perform(get("/api/notices")).andExpect(jsonPath("$", hasSize(7)));
         mvc.perform(get("/api/admin/notices").header("Authorization", "Bearer t"))
-                .andExpect(jsonPath("$", hasSize(7)))
+                .andExpect(jsonPath("$", hasSize(8)))
                 .andExpect(jsonPath("$[0].publicId").value(publicId));
 
         mvc.perform(admin(put("/api/admin/notices/" + publicId), notice(requestId, "점검 연기", "2026-12-23", true)))
