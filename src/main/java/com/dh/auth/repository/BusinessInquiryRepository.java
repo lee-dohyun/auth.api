@@ -1,0 +1,45 @@
+package com.dh.auth.repository;
+
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import com.dh.auth.entity.BusinessInquiry;
+
+public interface BusinessInquiryRepository
+        extends JpaRepository<BusinessInquiry, Long>, JpaSpecificationExecutor<BusinessInquiry> {
+
+    /**
+     * 같은 request_id 가 이미 있으면 아무것도 하지 않는다. 동시에 두 번 들어와도 한 행만 생기고,
+     * 다른 제약 위반(CHECK·NOT NULL)은 중복으로 삼키지 않고 그대로 예외가 된다.
+     */
+    @Modifying
+    @Query(nativeQuery = true, value = """
+            INSERT INTO business_inquiries
+                (public_id, request_id, type, company_name, contact_name, phone, email, content,
+                 status, created_at, updated_at)
+            VALUES (:publicId, :requestId, :type, :companyName, :contactName, :phone, :email, :content,
+                 'RECEIVED', :now, :now)
+            ON CONFLICT (request_id) DO NOTHING
+            """)
+    int insertIfAbsent(
+            @Param("publicId") UUID publicId,
+            @Param("requestId") UUID requestId,
+            @Param("type") String type,
+            @Param("companyName") String companyName,
+            @Param("contactName") String contactName,
+            @Param("phone") String phone,
+            @Param("email") String email,
+            @Param("content") String content,
+            @Param("now") Instant now);
+
+    Optional<BusinessInquiry> findByRequestId(UUID requestId);
+
+    Optional<BusinessInquiry> findByPublicId(UUID publicId);
+}

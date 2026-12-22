@@ -39,7 +39,9 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
             // 등급 정책 관리(gateway#80). 회원 등급 수동 조정은 /api/admin/members/{sub}/grade 라 위 규칙을 탄다.
             "/api/admin/member-grades", new String[] { "MEMBER_MANAGER", "SYSTEM_ADMIN" },
             // 1:1 고객 문의 관리(gateway#335).
-            "/api/admin/inquiries", new String[] { "MEMBER_MANAGER", "SYSTEM_ADMIN" });
+            "/api/admin/inquiries", new String[] { "MEMBER_MANAGER", "SYSTEM_ADMIN" },
+            // 입점·광고 문의 관리(gateway#412). PARTNER 는 staff realm 의 입점 담당 직원 역할이다.
+            "/api/admin/business-inquiries", new String[] { "PARTNER", "SYSTEM_ADMIN" });
 
     private final AdminJwtVerifier verifier;
 
