@@ -41,7 +41,10 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
             // 1:1 고객 문의 관리(gateway#335).
             "/api/admin/inquiries", new String[] { "MEMBER_MANAGER", "SYSTEM_ADMIN" },
             // 입점·광고 문의 관리(gateway#412). PARTNER 는 staff realm 의 입점 담당 직원 역할이다.
-            "/api/admin/business-inquiries", new String[] { "PARTNER", "SYSTEM_ADMIN" });
+            "/api/admin/business-inquiries", new String[] { "PARTNER", "SYSTEM_ADMIN" },
+            // 공지사항·FAQ 관리(gateway#417). 고객 안내라 1:1 문의와 같은 역할이 맡는다.
+            "/api/admin/notices", new String[] { "MEMBER_MANAGER", "SYSTEM_ADMIN" },
+            "/api/admin/faqs", new String[] { "MEMBER_MANAGER", "SYSTEM_ADMIN" });
 
     private final AdminJwtVerifier verifier;
 
