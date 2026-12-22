@@ -40,6 +40,14 @@ public interface BusinessInquiryRepository
             @Param("content") String content,
             @Param("now") Instant now);
 
+    /** 완료 상태이고 완료 시각이 {@code cutoff} 이전(같은 시각 포함)인 문의만 지운다. */
+    @Modifying
+    @Query("""
+            DELETE FROM BusinessInquiry b
+            WHERE b.status = com.dh.auth.entity.BusinessInquiryStatus.COMPLETED AND b.completedAt <= :cutoff
+            """)
+    int deleteCompletedAtOrBefore(@Param("cutoff") Instant cutoff);
+
     Optional<BusinessInquiry> findByRequestId(UUID requestId);
 
     Optional<BusinessInquiry> findByPublicId(UUID publicId);

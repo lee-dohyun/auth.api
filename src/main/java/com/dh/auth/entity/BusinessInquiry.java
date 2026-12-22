@@ -59,6 +59,10 @@ public class BusinessInquiry {
     @Column(name = "privacy_consented_at", updatable = false)
     private Instant privacyConsentedAt;
 
+    /** 처리 완료 시각. 완료 상태가 아니면 {@code null}. 이 시각부터 1년 뒤에 지운다. */
+    @Column(name = "completed_at")
+    private Instant completedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -70,6 +74,7 @@ public class BusinessInquiry {
 
     public void changeStatus(BusinessInquiryStatus next, Instant now) {
         this.status = next;
+        this.completedAt = next == BusinessInquiryStatus.COMPLETED ? now : null;
         this.updatedAt = now;
     }
 
