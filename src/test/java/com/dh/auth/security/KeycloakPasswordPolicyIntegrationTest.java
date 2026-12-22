@@ -2,6 +2,7 @@ package com.dh.auth.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
 import java.util.List;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -58,7 +60,7 @@ class KeycloakPasswordPolicyIntegrationTest {
         String baseUrl = "http://" + keycloak.getHost() + ":" + keycloak.getMappedPort(8080);
         admin = RestClient.builder()
                 .baseUrl(baseUrl)
-                .defaultHeader("Authorization", "Bearer " + adminToken(baseUrl))
+                .defaultHeader("Authorization", "Bearer " + awaitAdminToken(baseUrl))
                 .build();
         createRealm("customer-policy", POLICY);
         createRealm("customer-nopolicy", null);
@@ -133,6 +135,18 @@ class KeycloakPasswordPolicyIntegrationTest {
     }
 
     // ---- 테스트용 Keycloak 준비 ----
+
+    /**
+     * 관리자 로그인이 될 때까지 기다린다. Keycloak 은 HTTP 를 연 <b>뒤에</b> 부트스트랩 관리자를 만들어서,
+     * {@code /realms/master} 가 200 이어도 잠깐 401(user_not_found)이 난다(2026-12-22 실측, auth.api#99).
+     * 401 만 재시도하고 다른 오류는 바로 실패시킨다.
+     */
+    private static String awaitAdminToken(String baseUrl) {
+        return await().atMost(Duration.ofSeconds(30))
+                .pollInterval(Duration.ofMillis(200))
+                .ignoreException(HttpClientErrorException.Unauthorized.class)
+                .until(() -> adminToken(baseUrl), token -> token != null);
+    }
 
     @SuppressWarnings("unchecked")
     private static String adminToken(String baseUrl) {
