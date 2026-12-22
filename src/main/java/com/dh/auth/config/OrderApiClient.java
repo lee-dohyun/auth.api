@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
@@ -30,7 +31,16 @@ public class OrderApiClient {
     public OrderApiClient(
             RestClient.Builder builder,
             @Value("${order-api.base-url:http://order-api.customer.svc.cluster.local:8080}") String baseUrl) {
-        this.restClient = builder.baseUrl(baseUrl).build();
+        this.restClient = builder
+                .baseUrl(baseUrl)
+                .requestInterceptor((request, body, execution) -> {
+                    String requestId = MDC.get(RequestCorrelationFilter.MDC_REQUEST_ID);
+                    if (requestId != null && !requestId.isBlank()) {
+                        request.getHeaders().set(RequestCorrelationFilter.REQUEST_ID_HEADER, requestId);
+                    }
+                    return execution.execute(request, body);
+                })
+                .build();
     }
 
     public record PurchaseSummary(String customerId, BigDecimal confirmedAmount) {

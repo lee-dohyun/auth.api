@@ -1,0 +1,56 @@
+package com.dh.auth.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.test.context.ActiveProfiles;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+@SpringBootTest
+@ActiveProfiles("test")
+@ExtendWith(OutputCaptureExtension.class)
+class StructuredLoggingConfigTest {
+
+	private static final Logger logger = LoggerFactory.getLogger(StructuredLoggingConfigTest.class);
+	private final ObjectMapper objectMapper = new ObjectMapper();
+
+	@Test
+	void 구조화_JSON_로깅이_필수_필드와_MDC_상관ID를_포함해_출력한다(CapturedOutput output) throws Exception {
+		MDC.put("trace_id", "abcdef0123456789abcdef0123456789");
+		MDC.put("span_id", "0123456789abcdef");
+		MDC.put("requestId", "req-auth-001");
+		MDC.put("userId", "user-sub-auth");
+		try {
+			logger.info("auth-structured-logging-sentinel");
+		} finally {
+			MDC.clear();
+		}
+
+		String line = output.getOut().lines()
+				.filter(l -> l.contains("auth-structured-logging-sentinel"))
+				.findFirst()
+				.orElseThrow(() -> new AssertionError("JSON log line not found in stdout:\n" + output.getOut()));
+
+		Map<String, Object> parsed = objectMapper.readValue(line, new TypeReference<>() {});
+		assertThat(parsed)
+				.containsEntry("level", "INFO")
+				.containsEntry("service", "auth.api")
+				.containsEntry("message", "auth-structured-logging-sentinel")
+				.containsEntry("traceId", "abcdef0123456789abcdef0123456789")
+				.containsEntry("spanId", "0123456789abcdef")
+				.containsEntry("requestId", "req-auth-001")
+				.containsEntry("userId", "user-sub-auth")
+				.containsKey("timestamp");
+	}
+}
