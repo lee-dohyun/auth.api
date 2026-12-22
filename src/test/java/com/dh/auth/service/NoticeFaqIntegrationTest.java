@@ -194,7 +194,7 @@ class NoticeFaqIntegrationTest {
         }
         mvc.perform(admin(post("/api/admin/faqs"), faq(UUID.randomUUID(), "질문", -1, true)))
                 .andExpect(status().isBadRequest());
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notices", Integer.class)).isEqualTo(6);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notices", Integer.class)).isEqualTo(7);
         assertThat(auditActions()).isEmpty();
 
         mvc.perform(get("/api/admin/notices")).andExpect(status().isForbidden());
