@@ -5,6 +5,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import com.dh.auth.config.PersonalDataMasker;
+
 /**
  * 개발/테스트용 벤더. {@code sms.provider=mock} 일 때만 등록된다.
  *
@@ -19,7 +21,7 @@ public class MockSmsProvider implements SmsProvider {
 
     @Override
     public void sendSms(String to, String content) {
-        log.info("[MOCK SMS] {}로 메시지 발송: {}", to, content);
+        log.info("[MOCK SMS] {}로 메시지 발송: {}", PersonalDataMasker.mask(to), content);
     }
 
     @Override

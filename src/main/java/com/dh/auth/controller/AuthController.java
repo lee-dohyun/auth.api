@@ -97,7 +97,7 @@ public class AuthController {
         if (alreadyExists) {
             KeycloakClient.UserInfo existingUser = keycloakClient.findUser(request.email());
             if (!memberService.existsByKeycloakUserId(existingUser.id())) {
-                log.warn("로컬 DB에 연동되지 않은 Keycloak 좀비 유저를 삭제하고 재가입을 시도합니다. email={}", request.email());
+                log.warn("로컬 DB에 연동되지 않은 Keycloak 좀비 유저를 삭제하고 재가입을 시도합니다. sub={}", existingUser.id());
                 keycloakClient.deleteUser(request.email());
                 keycloakClient.createUser(request.email(), request.name(), request.password());
             } else {
@@ -113,7 +113,7 @@ public class AuthController {
             KeycloakClient.VerificationToken verification = keycloakClient.issueVerificationToken(request.email());
             emailVerificationService.sendVerificationEmail(request.email(), request.name(), verification.token());
         } catch (Exception e) {
-            log.error("로컬 도메인 가입 처리 중 오류 발생. Keycloak 유저를 롤백(삭제)합니다. email={}", request.email(), e);
+            log.error("로컬 도메인 가입 처리 중 오류 발생. Keycloak 유저를 롤백(삭제)합니다. sub={}", createdUser.id(), e);
             keycloakClient.deleteUser(request.email());
             throw e;
         }
@@ -188,9 +188,9 @@ public class AuthController {
             KeycloakClient.UserInfo user = keycloakClient.userInfo(token.accessToken());
             if (!memberService.existsByKeycloakUserId(user.id())) {
                 memberService.createMemberForSocialLogin(user.id());
-                log.info("소셜 로그인 신규 가입 - 고객번호={}, 이메일={}", user.id(), user.email());
+                log.info("소셜 로그인 신규 가입 - 고객번호={}", user.id());
             }
-            log.info("소셜 로그인 성공 - 고객번호={}, 이메일={}, 고객명={}", user.id(), user.email(), user.name());
+            log.info("소셜 로그인 성공 - 고객번호={}", user.id());
             // 약관 동의·휴대폰 인증을 아직 안 한 회원(최초 로그인 포함)은 온보딩으로 보낸다(auth.api#42).
             if (memberService.isOnboardingRequired(user.id()).orElse(false)) {
                 landingPath = "/onboarding";
@@ -319,7 +319,7 @@ public class AuthController {
                     .body(new ErrorResponse("EMAIL_NOT_VERIFIED"));
         }
 
-        log.info("로그인 성공 - 고객번호={}, 이메일={}, 고객명={}", user.id(), user.email(), user.name());
+        log.info("로그인 성공 - 고객번호={}", user.id());
 
         ResponseCookie accessCookie = ResponseCookie.from(ACCESS_TOKEN_COOKIE, token.accessToken())
                 .domain(cookieDomain)

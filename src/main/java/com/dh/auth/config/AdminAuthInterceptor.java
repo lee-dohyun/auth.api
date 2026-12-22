@@ -68,8 +68,8 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
             return false;
         }
         if (!admin.hasAnyRole(requiredRoles)) {
-            logger.warn("admin 요청 거부(역할 부족): {} {} by {} roles={}",
-                    request.getMethod(), request.getRequestURI(), admin.email(), admin.roles());
+            logger.warn("admin 요청 거부(역할 부족): {} {} by sub={} roles={}",
+                    request.getMethod(), request.getRequestURI(), admin.subject(), admin.roles());
             response.sendError(HttpStatus.FORBIDDEN.value(), "admin only");
             return false;
         }
