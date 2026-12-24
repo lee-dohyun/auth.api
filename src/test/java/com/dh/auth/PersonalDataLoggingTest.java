@@ -27,6 +27,7 @@ import com.dh.auth.controller.AuthController;
 import com.dh.auth.dto.AuthDtos.LoginRequest;
 import com.dh.auth.dto.AuthDtos.SignupRequest;
 import com.dh.auth.security.KeycloakClient;
+import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
 import com.dh.auth.service.MemberPurgeService;
 import com.dh.auth.service.MemberService;
@@ -55,9 +56,11 @@ class PersonalDataLoggingTest {
     private final KeycloakClient keycloakClient = mock(KeycloakClient.class);
     private final MemberService memberService = mock(MemberService.class);
     private final PhoneVerificationService phoneVerificationService = mock(PhoneVerificationService.class);
+    private final EmailOtpService emailOtpService = mock(EmailOtpService.class);
     private final AuthController controller = new AuthController(
             keycloakClient,
             mock(EmailVerificationService.class),
+            emailOtpService,
             phoneVerificationService,
             memberService,
             mock(MemberPurgeService.class),
@@ -74,6 +77,7 @@ class PersonalDataLoggingTest {
         when(keycloakClient.authorizationCodeGrant(anyString(), anyString())).thenReturn(token);
         when(keycloakClient.findUser(EMAIL)).thenReturn(user);
         when(keycloakClient.userInfo("access")).thenReturn(user);
+        when(emailOtpService.isVerified(EMAIL, "token")).thenReturn(true);
         when(phoneVerificationService.isRecentlyVerified(PHONE)).thenReturn(true);
     }
 
@@ -102,7 +106,8 @@ class PersonalDataLoggingTest {
         doThrow(new IllegalStateException("db down"))
                 .when(memberService).createMemberForSignup(anyString(), anyString(), anyBoolean());
 
-        assertThatThrownBy(() -> controller.signup(new SignupRequest(EMAIL, "pw", NAME, PHONE, false))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> controller.signup(new SignupRequest(EMAIL, "pw", NAME, PHONE, "token", false)))
+                .isInstanceOf(IllegalStateException.class);
 
         assertThat(output.getOut()).contains("재가입을 시도합니다. sub=" + SUB, "롤백(삭제)합니다. sub=" + SUB);
         assertNoPersonalData(output);

@@ -1,5 +1,7 @@
 package com.dh.auth.service;
 
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -118,6 +120,13 @@ public class MemberService {
     @Transactional(readOnly = true)
     public boolean existsByPhoneNumber(String phoneNumber) {
         return memberRepository.existsByCurrentPhoneNumber(PhoneNumbers.requireE164(phoneNumber));
+    }
+
+    /** 이 예외가 회원 전화번호 유니크 제약 위반인가. 다른 무결성 위반을 "중복 번호"로 잘못 알리지 않도록 이름까지 본다. */
+    public static boolean isPhoneNumberTaken(Throwable e) {
+        return e instanceof DataIntegrityViolationException
+                && String.valueOf(NestedExceptionUtils.getMostSpecificCause(e).getMessage())
+                        .contains("uq_members_current_phone_number");
     }
 
     // withdrawMember(soft withdraw)는 제거됐다(auth.api#40). withdrawn_at 만 세팅하는 방식은

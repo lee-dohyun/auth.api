@@ -34,6 +34,7 @@ import com.dh.auth.dto.AuthDtos.SignupRequest;
 import com.dh.auth.dto.AuthDtos.UpdateMeRequest;
 import com.dh.auth.dto.AuthDtos.VerifyEmailRequest;
 import com.dh.auth.security.KeycloakClient;
+import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
 import com.dh.auth.service.MemberPurgeService;
 import com.dh.auth.service.MemberService;
@@ -55,6 +56,7 @@ public class AuthController {
     private final String frontendBaseUrl;
     private final KeycloakClient keycloakClient;
     private final EmailVerificationService emailVerificationService;
+    private final EmailOtpService emailOtpService;
     private final PhoneVerificationService phoneVerificationService;
     private final MemberService memberService;
     private final MemberPurgeService memberPurgeService;
@@ -64,6 +66,7 @@ public class AuthController {
     public AuthController(
             KeycloakClient keycloakClient,
             EmailVerificationService emailVerificationService,
+            EmailOtpService emailOtpService,
             PhoneVerificationService phoneVerificationService,
             MemberService memberService,
             MemberPurgeService memberPurgeService,
@@ -73,6 +76,7 @@ public class AuthController {
             @Value("${app.frontend-base-url:}") String frontendBaseUrl) {
         this.keycloakClient = keycloakClient;
         this.emailVerificationService = emailVerificationService;
+        this.emailOtpService = emailOtpService;
         this.phoneVerificationService = phoneVerificationService;
         this.memberService = memberService;
         this.memberPurgeService = memberPurgeService;
@@ -84,7 +88,12 @@ public class AuthController {
 
     @PostMapping("/api/auth/signup")
     public ResponseEntity<?> signup(@Valid @RequestBody SignupRequest request) {
-        if (!phoneVerificationService.isRecentlyVerified(request.phoneNumber())) {
+        if (!emailOtpService.isVerified(request.email(), request.emailVerificationToken())) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(new ErrorResponse("EMAIL_NOT_VERIFIED"));
+        }
+        if (phoneVerificationService.isVerificationRequired()
+                && !phoneVerificationService.isRecentlyVerified(request.phoneNumber())) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(new ErrorResponse("PHONE_NOT_VERIFIED"));
         }
@@ -109,10 +118,13 @@ public class AuthController {
         try {
             memberService.createMemberForSignup(
                     createdUser.id(), request.phoneNumber(), Boolean.TRUE.equals(request.marketingOptIn()));
-
-            KeycloakClient.VerificationToken verification = keycloakClient.issueVerificationToken(request.email());
-            emailVerificationService.sendVerificationEmail(request.email(), request.name(), verification.token());
         } catch (Exception e) {
+            if (MemberService.isPhoneNumberTaken(e)) {
+                // 같은 번호의 가입이 동시에 들어와 위 중복 확인을 둘 다 통과한 경우 — DB 유니크가 한쪽을 막는다.
+                keycloakClient.deleteUser(request.email());
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(new ErrorResponse(messages.get("onboarding.phoneInUse")));
+            }
             log.error("로컬 도메인 가입 처리 중 오류 발생. Keycloak 유저를 롤백(삭제)합니다. sub={}", createdUser.id(), e);
             keycloakClient.deleteUser(request.email());
             throw e;

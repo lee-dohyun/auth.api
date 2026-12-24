@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -54,6 +55,7 @@ public class PhoneVerificationService {
     private final MemberRepository memberRepository;
     private final SmsProvider smsProvider;
     private final SmsSendGuard smsSendGuard;
+    private final boolean verificationEnabled;
     private final SecureRandom random = new SecureRandom();
 
     public PhoneVerificationService(
@@ -61,12 +63,14 @@ public class PhoneVerificationService {
             PhoneVerificationRepository verificationRepository,
             MemberRepository memberRepository,
             SmsProvider smsProvider,
-            SmsSendGuard smsSendGuard) {
+            SmsSendGuard smsSendGuard,
+            @Value("${sms.verification-enabled:false}") boolean verificationEnabled) {
         this.otpAttemptRepository = otpAttemptRepository;
         this.verificationRepository = verificationRepository;
         this.memberRepository = memberRepository;
         this.smsProvider = smsProvider;
         this.smsSendGuard = smsSendGuard;
+        this.verificationEnabled = verificationEnabled;
     }
 
     /**
@@ -134,6 +138,14 @@ public class PhoneVerificationService {
     }
 
     /**
+     * 가입·가입 마무리에 휴대폰 문자 인증이 필요한가. 꺼져 있으면 번호는 형식과 중복만 확인하고 받는다(auth.api#110).
+     * 그렇게 받은 번호는 본인 확인이 안 된 값이다 — {@code phone_verifications} 에 연결된 행이 없는 것으로 구분한다.
+     */
+    public boolean isVerificationRequired() {
+        return verificationEnabled;
+    }
+
+    /**
      * 일부러 {@code @Transactional}을 붙이지 않았다(auth.api#33). {@link SmsProvider#sendSms}는
      * 원격 HTTP 호출이라 트랜잭션 안에 있으면 안 된다(캐논 §3 "트랜잭션 / 정합성").
      *
@@ -144,6 +156,11 @@ public class PhoneVerificationService {
      * 같은 방향이다.
      */
     public void sendOtp(String phoneNumber) {
+        // 문자 인증을 꺼 두었으면(요금 문제, auth.api#110) 어떤 경로로 불려도 문자를 보내지 않는다.
+        if (!verificationEnabled) {
+            throw new SmsNotConfiguredException();
+        }
+
         // 보낼 수 없으면 시작도 하지 않는다. 여기서 막지 않으면 사용자는 오지 않는 문자를 기다리게 되고,
         // 예전에는 그 상태에서 아무 코드나 넣으면 통과까지 됐다(auth.api#11).
         if (!smsProvider.isConfigured() && !smsProvider.isMockMode()) {

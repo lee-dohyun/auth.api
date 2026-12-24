@@ -77,6 +77,20 @@ public class EmailVerificationService {
         }
     }
 
+    /** 메일 한 통을 보낸다. 실패하면 {@link MailException} 을 그대로 던진다. */
+    void send(String to, String subject, String text) {
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setFrom(mailFrom);
+        message.setTo(to);
+        message.setSubject(subject);
+        message.setText(text);
+        mailSender.send(message);
+    }
+
+    String brandName() {
+        return brandName;
+    }
+
     /** 이름을 안 받은 계정(재발송 등)은 이메일로 부른다. */
     private String displayName(String email, String name) {
         return name == null || name.isBlank() ? email : name;

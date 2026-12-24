@@ -38,6 +38,10 @@ spring:
       mail:
         smtp:
           auth: ${MAIL_SMTP_AUTH:true}
+          # 기본값이 무제한이라 메일 서버가 멈추면 발송 스레드가 끝나지 않는다(auth.api#110).
+          connectiontimeout: 5000
+          timeout: 30000
+          writetimeout: 30000
           starttls:
             enable: ${MAIL_SMTP_STARTTLS:true}
 
@@ -99,6 +103,9 @@ app:
     mail-enabled: ${INQUIRY_MAIL_ENABLED:true}
 
 sms:
+  # 가입 때 휴대폰 문자 인증을 요구할지. 요금 문제로 꺼 두고 이메일 인증번호로 대신한다(auth.api#110).
+  # 켜면 이메일 인증에 더해 문자 인증도 요구한다.
+  verification-enabled: ${SMS_VERIFICATION_ENABLED:false}
   provider: solapi
   api-key: ${SMS_API_KEY:}
   api-secret: ${SMS_API_SECRET:}
