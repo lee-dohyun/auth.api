@@ -15,6 +15,9 @@ public record AdminPrincipal(String subject, String email, Set<String> roles) {
         this(email, email, roles);
     }
 
+    /** 모든 관리 기능을 쓸 수 있는 상위 역할. 개별 역할 검사에서 항상 통과한다. */
+    public static final String SYSTEM_ADMIN = "SYSTEM_ADMIN";
+
     /** 감사 기록에 남길 행위자 식별자(Keycloak 불변 sub 우선). */
     public String actorId() {
         if (subject != null && !subject.isBlank()) {
@@ -24,6 +27,9 @@ public record AdminPrincipal(String subject, String email, Set<String> roles) {
     }
 
     public boolean hasAnyRole(String... candidates) {
+        if (roles.contains(SYSTEM_ADMIN)) {
+            return true;
+        }
         for (String candidate : candidates) {
             if (roles.contains(candidate)) {
                 return true;

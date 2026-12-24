@@ -67,6 +67,10 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
             response.sendError(HttpStatus.FORBIDDEN.value(), "admin only");
             return false;
         }
+        if (requiredRoles == null) {
+            response.sendError(HttpStatus.FORBIDDEN.value(), "admin only");
+            return false;
+        }
         if (!admin.hasAnyRole(requiredRoles)) {
             logger.warn("admin 요청 거부(역할 부족): {} {} by sub={} roles={}",
                     request.getMethod(), request.getRequestURI(), admin.subject(), admin.roles());
@@ -84,7 +88,7 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
                 .max((a, b) -> Integer.compare(a.getKey().length(), b.getKey().length()))
                 .map(Map.Entry::getValue)
                 // 인터셉터가 등록된 경로인데 PATH_ROLES 에 없으면 설정 누락이다 —
-                // 통과시키지 않고 존재할 수 없는 역할을 요구해 항상 거부되게 한다.
-                .orElse(new String[] { "__UNCONFIGURED__" });
+                // SYSTEM_ADMIN 우회까지 막는 fail-closed 를 위해 null 을 반환해 즉시 거부한다(gateway#443).
+                .orElse(null);
     }
 }

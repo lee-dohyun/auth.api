@@ -146,6 +146,14 @@ class AdminAuthInterceptorTest {
     }
 
     @Test
+    @DisplayName("SYSTEM_ADMIN 역할이면 개별 역할 검사(MEMBER_MANAGER 단독 요구 등)에서 항상 통과한다 (gateway#443)")
+    void system_admin은_상위_역할로_통과한다() {
+        AdminPrincipal principal = new AdminPrincipal("root@posselect.com", Set.of(AdminPrincipal.SYSTEM_ADMIN));
+        assertThat(principal.hasAnyRole("MEMBER_MANAGER")).isTrue();
+        assertThat(principal.hasAnyRole("ORDER_MANAGER")).isTrue();
+    }
+
+    @Test
     @DisplayName("PATH_ROLES에 등록되지 않은 관리 경로는 통과가 아니라 거부된다 (설정 누락 fail-closed)")
     void 미등록_경로는_거부된다() throws Exception {
         givenToken(new AdminPrincipal("root@posselect.com", Set.of("SYSTEM_ADMIN")));
