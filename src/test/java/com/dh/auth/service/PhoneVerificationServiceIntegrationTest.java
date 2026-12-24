@@ -39,7 +39,7 @@ import com.dh.auth.service.sms.SmsSendFailedException;
  * Solapi는 접수(2000)를 동기로 돌려주므로 벤더 예외를 실제 운영에서 임의로 강제할 방법이 없다
  * (auth.api#34에서 이미 확인된 사실). 나머지(리포지토리·트랜잭션 매니저·Postgres)는 전부 실물이다.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = "sms.verification-enabled=true")
 @Testcontainers
 class PhoneVerificationServiceIntegrationTest {
 

@@ -55,7 +55,7 @@ class ValidPhoneNumberValidatorTest {
     }
 
     private SignupRequest signupWith(String phoneNumber) {
-        return new SignupRequest("user@example.com", "password1234", "홍길동", phoneNumber, false);
+        return new SignupRequest("user@example.com", "password1234", "홍길동", phoneNumber, null, false);
     }
 
     private Set<jakarta.validation.ConstraintViolation<SignupRequest>> violations(SignupRequest request) {

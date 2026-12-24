@@ -27,6 +27,7 @@ import com.dh.auth.config.CustomerPrincipal;
 import com.dh.auth.config.Messages;
 import com.dh.auth.dto.AuthDtos.MeResponse;
 import com.dh.auth.security.KeycloakClient;
+import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
 import com.dh.auth.service.MemberAddressService;
 import com.dh.auth.service.MemberPurgeService;
@@ -63,6 +64,7 @@ class AuthAndAddressJwtSecurityTest {
         AuthController authController = new AuthController(
                 keycloakClient,
                 mock(EmailVerificationService.class),
+                mock(EmailOtpService.class),
                 mock(PhoneVerificationService.class),
                 mock(MemberService.class),
                 memberPurgeService,

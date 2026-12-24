@@ -1,5 +1,7 @@
 package com.dh.auth.service;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -13,11 +15,11 @@ import static org.mockito.Mockito.when;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -51,8 +53,25 @@ class PhoneVerificationServiceTest {
     @Mock
     private SmsSendGuard smsSendGuard;
 
-    @InjectMocks
     private PhoneVerificationService phoneVerificationService;
+
+    @BeforeEach
+    void setUp() {
+        phoneVerificationService = service(true);
+    }
+
+    private PhoneVerificationService service(boolean verificationEnabled) {
+        return new PhoneVerificationService(
+                otpAttemptRepository, verificationRepository, memberRepository, smsProvider, smsSendGuard,
+                verificationEnabled);
+    }
+
+    @Test
+    @DisplayName("문자 인증을 꺼 두면 벤더가 설정돼 있어도 문자를 보내지 않는다 (auth.api#110)")
+    void sendOtp_Disabled_NeverSends() {
+        assertThatThrownBy(() -> service(false).sendOtp(TEST_PHONE)).isInstanceOf(SmsNotConfiguredException.class);
+        verifyNoInteractions(smsProvider, smsSendGuard, otpAttemptRepository);
+    }
 
     private static final String TEST_PHONE = "+821012345678";
 

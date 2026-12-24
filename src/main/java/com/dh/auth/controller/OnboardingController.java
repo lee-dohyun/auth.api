@@ -3,6 +3,7 @@ package com.dh.auth.controller;
 import java.util.Map;
 import java.util.Optional;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
@@ -105,12 +106,22 @@ public class OnboardingController {
             return ResponseEntity.ok().build();
         }
         // signup 과 같은 기계 코드를 쓴다 — 프론트가 "인증 만료 → 인증 단계로 되돌리기"를 같은 분기로 처리한다.
-        if (!phoneVerificationService.isRecentlyVerified(request.phoneNumber())) {
+        if (phoneVerificationService.isVerificationRequired()
+                && !phoneVerificationService.isRecentlyVerified(request.phoneNumber())) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new ErrorResponse("PHONE_NOT_VERIFIED"));
         }
 
-        OnboardingResult result = memberService.completeSocialOnboarding(
-                userId, request.phoneNumber(), Boolean.TRUE.equals(request.marketingOptIn()));
+        OnboardingResult result;
+        try {
+            result = memberService.completeSocialOnboarding(
+                    userId, request.phoneNumber(), Boolean.TRUE.equals(request.marketingOptIn()));
+        } catch (DataIntegrityViolationException e) {
+            // 같은 번호가 동시에 등록돼 DB 유니크에 걸린 경우만 중복으로 답하고, 나머지는 그대로 던진다.
+            if (!MemberService.isPhoneNumberTaken(e)) {
+                throw e;
+            }
+            result = OnboardingResult.PHONE_IN_USE;
+        }
         return switch (result) {
             case COMPLETED, ALREADY_COMPLETED -> ResponseEntity.ok().build();
             case MEMBER_NOT_FOUND -> ResponseEntity.notFound().build();

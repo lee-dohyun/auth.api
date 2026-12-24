@@ -4,6 +4,7 @@ import com.dh.auth.support.ValidPhoneNumber;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 public class AuthDtos {
 
@@ -19,8 +20,27 @@ public class AuthDtos {
             @NotBlank(message = "{validation.phone.required}")
             @ValidPhoneNumber
             String phoneNumber,
+            /** 이메일 인증번호 확인(/api/auth/email/verify-otp)이 돌려준 값. 없거나 틀리면 EMAIL_NOT_VERIFIED. */
+            String emailVerificationToken,
             /** 마케팅 정보 수신 동의(선택). 누락되면 동의하지 않은 것으로 본다. */
             Boolean marketingOptIn) {
+    }
+
+    public record SendEmailOtpRequest(
+            @NotBlank(message = "{validation.email.required}")
+            @Email(message = "{validation.email.invalid}")
+            @Size(max = 254, message = "{validation.email.invalid}")
+            String email) {
+    }
+
+    public record VerifyEmailOtpRequest(
+            @NotBlank(message = "{validation.email.required}")
+            @Email(message = "{validation.email.invalid}")
+            String email,
+            @NotBlank(message = "{validation.otp.required}") String code) {
+    }
+
+    public record EmailOtpVerifiedResponse(String emailVerificationToken) {
     }
 
     public record SendPhoneOtpRequest(
@@ -38,7 +58,7 @@ public class AuthDtos {
 
     /**
      * 소셜 로그인 회원의 온보딩 완료 요청(auth.api#42). 필수 약관 두 개는 true 여야 하고,
-     * 전화번호는 직전에 send-otp/verify-otp 로 인증한 번호와 같은 값이어야 한다.
+     * 문자 인증이 켜져 있으면(sms.verification-enabled) 전화번호는 직전에 인증한 번호와 같아야 한다.
      */
     public record OnboardingRequest(
             @NotBlank(message = "{validation.phone.required}")

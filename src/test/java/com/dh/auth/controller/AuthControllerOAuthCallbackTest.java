@@ -27,6 +27,7 @@ import org.springframework.web.client.ResourceAccessException;
 import com.dh.auth.config.CustomerJwtVerifier;
 import com.dh.auth.config.Messages;
 import com.dh.auth.security.KeycloakClient;
+import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
 import com.dh.auth.service.MemberPurgeService;
 import com.dh.auth.service.MemberService;
@@ -66,6 +67,7 @@ class AuthControllerOAuthCallbackTest {
                 .standaloneSetup(new AuthController(
                         keycloakClient,
                         mock(EmailVerificationService.class),
+                        mock(EmailOtpService.class),
                         mock(PhoneVerificationService.class),
                         memberService,
                         mock(MemberPurgeService.class),

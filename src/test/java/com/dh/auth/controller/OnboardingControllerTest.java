@@ -45,6 +45,7 @@ class OnboardingControllerTest {
     void setUp() {
         memberService = mock(MemberService.class);
         phoneVerificationService = mock(PhoneVerificationService.class);
+        when(phoneVerificationService.isVerificationRequired()).thenReturn(true);
         verifier = mock(CustomerJwtVerifier.class);
         when(verifier.verifyRequest(BEARER, null))
                 .thenReturn(new CustomerPrincipal("sub-1", "u@example.com", "홍길동"));

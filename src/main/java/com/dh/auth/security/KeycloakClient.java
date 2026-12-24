@@ -162,8 +162,7 @@ public class KeycloakClient {
 
     /**
      * Keycloak Admin API로 사용자를 생성한다. 이메일 중복이면 true를 반환(호출부에서 409 처리).
-     * emailVerified는 false로 시작 — 인증 토큰 발급/메일 발송은 호출부가 이어서
-     * issueVerificationToken()을 호출해서 처리한다(재발송과 로직을 공유하기 위해 분리).
+     * 가입은 이메일 인증번호를 확인한 뒤에만 여기까지 오므로 emailVerified=true 로 만든다(auth.api#110).
      *
      * <p>계정 생성과 비밀번호 설정을 <b>두 번에 나눠</b> 부른다(gateway#327). Keycloak 22 는 생성 요청에
      * 비밀번호를 같이 실으면 정책 위반을 규칙 없이 "Password policy not met" 으로만 알려 주기 때문이다.
@@ -179,7 +178,7 @@ public class KeycloakClient {
                 "email", email,
                 "firstName", name == null || name.isBlank() ? email : name,
                 "enabled", true,
-                "emailVerified", false);
+                "emailVerified", true);
 
         java.net.URI location;
         try {
