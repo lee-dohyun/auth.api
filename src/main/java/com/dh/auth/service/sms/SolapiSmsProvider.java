@@ -12,6 +12,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import com.dh.auth.config.PersonalDataMasker;
+
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import net.nurigo.sdk.NurigoApp;
@@ -103,10 +105,10 @@ public class SolapiSmsProvider implements SmsProvider {
         try {
             SingleMessageSentResponse response = this.messageService.sendOne(new SingleMessageSendingRequest(message));
             log.info("SMS 발송 완료(접수). 수신자: {}, messageId: {}, 접수 결과: {}",
-                    localNumber, response.getMessageId(), response.getStatusCode());
+                    PersonalDataMasker.mask(localNumber), response.getMessageId(), response.getStatusCode());
             scheduleDeliveryCheck(response.getMessageId(), localNumber);
         } catch (Exception e) {
-            log.error("SMS 발송 실패. 수신자: {}", localNumber, e);
+            log.error("SMS 발송 실패. 수신자: {}", PersonalDataMasker.mask(localNumber), e);
             throw new SmsSendFailedException("SMS 발송에 실패했습니다.", e);
         }
     }
@@ -142,7 +144,7 @@ public class SolapiSmsProvider implements SmsProvider {
             if (!STATUS_COMPLETE.equals(statusCode)) {
                 meterRegistry.counter(METRIC_SEND_FAILED, "statusCode", String.valueOf(statusCode)).increment();
                 log.error("[SMS-DELIVERY-FAILED] 접수는 됐지만 전달에 실패했습니다. 수신자: {}, messageId: {}, statusCode: {}",
-                        to, messageId, statusCode);
+                        PersonalDataMasker.mask(to), messageId, statusCode);
             }
         } catch (Exception e) {
             // 결과 조회 자체의 실패다 — 실제 발송 실패로 오인해 사용자 흐름에 영향을 주면 안 되므로

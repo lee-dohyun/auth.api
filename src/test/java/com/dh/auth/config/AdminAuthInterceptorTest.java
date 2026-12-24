@@ -9,6 +9,9 @@ import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -18,6 +21,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
  * <p>화면(admin.front 미들웨어)에서 버튼을 숨기는 것은 방어선이 아니다. 토큰만 유효하면 통과시키는
  * 구현은 다른 역할의 staff 계정이 API 를 직접 호출해 우회할 수 있다(product.api#25 의 실제 사례).
  */
+@ExtendWith(OutputCaptureExtension.class)
 class AdminAuthInterceptorTest {
 
     private final AdminJwtVerifier verifier = mock(AdminJwtVerifier.class);
@@ -151,6 +155,16 @@ class AdminAuthInterceptorTest {
 
         assertThat(allowed).isFalse();
         assertThat(response.getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    @DisplayName("거부 로그에는 이메일이 아니라 sub 가 남는다 (gateway#432)")
+    void 거부_로그에_이메일이_없다(CapturedOutput output) throws Exception {
+        givenToken(new AdminPrincipal("3f2a1b4c-0000-4000-8000-000000000001", "staff@posselect.com", Set.of("ORDER_MANAGER")));
+
+        interceptor.preHandle(request("GET", "/api/admin/members"), new MockHttpServletResponse(), null);
+
+        assertThat(output.getOut()).contains("역할 부족", "sub=3f2a1b4c-0000-4000-8000-000000000001").doesNotContain("staff@", "posselect.com");
     }
 
     private void givenToken(AdminPrincipal principal) {

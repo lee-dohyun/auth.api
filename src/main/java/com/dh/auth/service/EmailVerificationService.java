@@ -9,6 +9,7 @@ import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
 
 import com.dh.auth.config.Messages;
+import com.dh.auth.config.PersonalDataMasker;
 
 /**
  * order.api의 OrderNotificationService와 동일한 패턴(Spring Mail, 자체 메일서버 SMTP 릴레이)으로
@@ -53,7 +54,7 @@ public class EmailVerificationService {
             message.setText(messages.get("email.verification.body", displayName(email, name), verifyUrl));
             mailSender.send(message);
         } catch (MailException e) {
-            log.warn("이메일 인증 메일 발송 실패 (email={})", email, e);
+            log.warn("이메일 인증 메일 발송 실패 (email={})", PersonalDataMasker.mask(email), e);
         }
     }
 
@@ -72,7 +73,7 @@ public class EmailVerificationService {
             message.setText(messages.get("email.passwordReset.body", displayName(email, name), resetUrl));
             mailSender.send(message);
         } catch (MailException e) {
-            log.warn("비밀번호 재설정 메일 발송 실패 (email={})", email, e);
+            log.warn("비밀번호 재설정 메일 발송 실패 (email={})", PersonalDataMasker.mask(email), e);
         }
     }
 
