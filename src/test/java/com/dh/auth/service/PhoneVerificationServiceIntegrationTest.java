@@ -8,6 +8,13 @@ import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -21,8 +28,10 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.dh.auth.repository.PhoneOtpAttemptRepository;
+import com.dh.auth.repository.PhoneVerificationRepository;
 import com.dh.auth.repository.SmsSendLogRepository;
 import com.dh.auth.service.PhoneVerificationService.OtpCooldownException;
+import com.dh.auth.service.PhoneVerificationService.OtpVerificationException;
 import com.dh.auth.service.sms.SmsProvider;
 import com.dh.auth.service.sms.SmsSendFailedException;
 
@@ -55,6 +64,9 @@ class PhoneVerificationServiceIntegrationTest {
     private PhoneOtpAttemptRepository otpAttemptRepository;
 
     @Autowired
+    private PhoneVerificationRepository verificationRepository;
+
+    @Autowired
     private SmsSendLogRepository sendLogRepository;
 
     @MockitoBean
@@ -64,6 +76,7 @@ class PhoneVerificationServiceIntegrationTest {
 
     @BeforeEach
     void clearState() {
+        verificationRepository.deleteAll();
         otpAttemptRepository.deleteAll();
         sendLogRepository.deleteAll();
     }
@@ -105,5 +118,92 @@ class PhoneVerificationServiceIntegrationTest {
         assertThatThrownBy(() -> phoneVerificationService.sendOtp(TEST_PHONE))
                 .as("벤더가 불안정한 상태에서 재시도 제한이 풀리면 가드(#29)의 전제가 깨진다")
                 .isInstanceOf(OtpCooldownException.class);
+    }
+
+    // ── auth.api#112 회귀 방지 ───────────────────────────────────────────────
+
+    @Test
+    @DisplayName("인증번호를 5회 틀리면 횟수가 커밋되고 이후 맞는 번호도 otp.attemptsExceeded로 거부된다")
+    void verifyOtp_fiveWrongAttempts_blocksSubsequentCorrectCode() {
+        // given
+        when(smsProvider.isConfigured()).thenReturn(true);
+        phoneVerificationService.sendOtp(TEST_PHONE);
+        String correctCode = otpAttemptRepository.findByPhoneNumber(TEST_PHONE).orElseThrow().getOtpCode();
+        String wrongCode = correctCode.equals("000000") ? "111111" : "000000";
+
+        // when — 5회 연속 오답
+        for (int i = 0; i < 5; i++) {
+            assertThatThrownBy(() -> phoneVerificationService.verifyOtp(TEST_PHONE, wrongCode))
+                    .isInstanceOf(OtpVerificationException.class)
+                    .hasMessage("otp.mismatch");
+        }
+
+        // then — DB에 시도 횟수 5회가 실제로 커밋돼 있고, 정답을 넣어도 거부된다
+        assertThat(otpAttemptRepository.findByPhoneNumber(TEST_PHONE))
+                .isPresent()
+                .get()
+                .satisfies(attempt -> assertThat(attempt.getAttemptCount()).isEqualTo(5));
+
+        assertThatThrownBy(() -> phoneVerificationService.verifyOtp(TEST_PHONE, correctCode))
+                .isInstanceOf(OtpVerificationException.class)
+                .hasMessage("otp.attemptsExceeded");
+        assertThat(verificationRepository.findAll()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("동시에 10회 오답을 제출해도 행 잠금으로 시도 횟수는 정확히 5회까지만 증가한다")
+    void verifyOtp_concurrentWrongAttempts_enforcesMaxAttemptsWithRowLock() throws Exception {
+        // given
+        when(smsProvider.isConfigured()).thenReturn(true);
+        phoneVerificationService.sendOtp(TEST_PHONE);
+        String correctCode = otpAttemptRepository.findByPhoneNumber(TEST_PHONE).orElseThrow().getOtpCode();
+        String wrongCode = correctCode.equals("000000") ? "111111" : "000000";
+
+        int threads = 10;
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        List<Future<String>> futures = new ArrayList<>();
+
+        try {
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("start latch timed out");
+                    }
+                    try {
+                        phoneVerificationService.verifyOtp(TEST_PHONE, wrongCode);
+                        return "unexpected-success";
+                    } catch (OtpVerificationException e) {
+                        return e.getMessageKey();
+                    }
+                }));
+            }
+
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            List<String> results = new ArrayList<>();
+            for (Future<String> future : futures) {
+                results.add(future.get(30, TimeUnit.SECONDS));
+            }
+
+            // then
+            assertThat(results.stream().filter("otp.mismatch"::equals).count()).isEqualTo(5);
+            assertThat(results.stream().filter("otp.attemptsExceeded"::equals).count()).isEqualTo(5);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        assertThat(otpAttemptRepository.findByPhoneNumber(TEST_PHONE))
+                .isPresent()
+                .get()
+                .satisfies(attempt -> assertThat(attempt.getAttemptCount()).isEqualTo(5));
+
+        assertThatThrownBy(() -> phoneVerificationService.verifyOtp(TEST_PHONE, correctCode))
+                .isInstanceOf(OtpVerificationException.class)
+                .hasMessage("otp.attemptsExceeded");
+        assertThat(verificationRepository.findAll()).isEmpty();
     }
 }

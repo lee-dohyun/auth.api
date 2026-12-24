@@ -204,10 +204,15 @@ public class PhoneVerificationService {
         smsProvider.sendSms(normalized, "[POSSelect] 인증번호: " + code);
     }
 
-    @Transactional
+    /**
+     * {@link OtpVerificationException}은 {@link RuntimeException}이라 {@code noRollbackFor}가 없으면
+     * 불일치 시 {@code attemptCount} 증가까지 함께 롤백되어 5회 제한이 전혀 동작하지 않는다(auth.api#112).
+     * 동시 요청이 같은 {@code attemptCount}를 읽어 제한을 우회하지 못하도록 행 잠금으로 직렬화한다.
+     */
+    @Transactional(noRollbackFor = OtpVerificationException.class)
     public void verifyOtp(String phoneNumber, String submittedCode) {
         String normalized = normalize(phoneNumber);
-        PhoneOtpAttempt attempt = otpAttemptRepository.findByPhoneNumber(normalized)
+        PhoneOtpAttempt attempt = otpAttemptRepository.findByPhoneNumberForUpdate(normalized)
                 .orElseThrow(() -> new OtpVerificationException("otp.notRequested"));
 
         if (attempt.getOtpCode() == null) {

@@ -161,7 +161,7 @@ class PhoneVerificationServiceTest {
     void verifyOtp_MismatchCode_WhenSmsConfigured() {
         // given
         PhoneOtpAttempt attempt = new PhoneOtpAttempt(TEST_PHONE, "123456", LocalDateTime.now().plusMinutes(5));
-        when(otpAttemptRepository.findByPhoneNumber(TEST_PHONE)).thenReturn(Optional.of(attempt));
+        when(otpAttemptRepository.findByPhoneNumberForUpdate(TEST_PHONE)).thenReturn(Optional.of(attempt));
 
         // when & then
         assertThrows(OtpVerificationException.class, () -> phoneVerificationService.verifyOtp(TEST_PHONE, "000000"));
@@ -177,7 +177,7 @@ class PhoneVerificationServiceTest {
     void verifyOtp_MismatchCode_InMockMode_IsRejected() {
         // given
         PhoneOtpAttempt attempt = new PhoneOtpAttempt(TEST_PHONE, "123456", LocalDateTime.now().plusMinutes(5));
-        when(otpAttemptRepository.findByPhoneNumber(TEST_PHONE)).thenReturn(Optional.of(attempt));
+        when(otpAttemptRepository.findByPhoneNumberForUpdate(TEST_PHONE)).thenReturn(Optional.of(attempt));
 
         // when & then
         assertThrows(OtpVerificationException.class, () -> phoneVerificationService.verifyOtp(TEST_PHONE, "000000"));
@@ -190,7 +190,7 @@ class PhoneVerificationServiceTest {
     void verifyOtp_MatchingCode_InMockMode_Passes() {
         // given
         PhoneOtpAttempt attempt = new PhoneOtpAttempt(TEST_PHONE, "123456", LocalDateTime.now().plusMinutes(5));
-        when(otpAttemptRepository.findByPhoneNumber(TEST_PHONE)).thenReturn(Optional.of(attempt));
+        when(otpAttemptRepository.findByPhoneNumberForUpdate(TEST_PHONE)).thenReturn(Optional.of(attempt));
 
         // when
         phoneVerificationService.verifyOtp(TEST_PHONE, "123456");
