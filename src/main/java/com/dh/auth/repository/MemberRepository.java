@@ -17,6 +17,9 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
 
     boolean existsByCurrentPhoneNumber(String currentPhoneNumber);
 
+    /** 휴대폰 번호 기반 아이디 찾기(gateway#463). 입력은 E.164 정규형이어야 한다. */
+    Optional<Member> findByCurrentPhoneNumber(String currentPhoneNumber);
+
     /**
      * 회원의 현재 등급만 바로 읽는다. {@code currentGrade} 가 LAZY 라 {@link #findByKeycloakUserId}
      * 로 받은 뒤 트랜잭션 밖(컨트롤러)에서 등급을 건드리면 LazyInitializationException 이 난다

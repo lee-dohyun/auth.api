@@ -4,8 +4,10 @@ import static org.hamcrest.Matchers.matchesPattern;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -50,24 +52,39 @@ class NotificationControllerTest {
     }
 
     @Test
-    @DisplayName("유효한 JWT 가 없으면(위조 X-User-Id 포함) 조회·읽음 전부 401")
+    @DisplayName("유효한 JWT 가 없으면(위조 X-User-Id 포함) 조회·읽음·삭제 전부 401")
     void 토큰이_없으면_401() throws Exception {
         mvc.perform(get("/api/auth/notifications").header("X-User-Id", "sub-1")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/auth/notifications/unread-count").header("X-User-Id", "sub-1")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/auth/notifications/" + UUID.randomUUID() + "/read").header("X-User-Id", "sub-1"))
                 .andExpect(status().isUnauthorized());
         mvc.perform(post("/api/auth/notifications/read-all").header("X-User-Id", "sub-1")).andExpect(status().isUnauthorized());
+        mvc.perform(delete("/api/auth/notifications/" + UUID.randomUUID()).header("X-User-Id", "sub-1"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(delete("/api/auth/notifications/read").header("X-User-Id", "sub-1"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    @DisplayName("목록은 공개 id·읽음 여부를 내보내고 순번 PK 는 내보내지 않는다")
+    @DisplayName("목록은 공개 id·읽음 여부·페이지 메타데이터·X-Total-Count 를 내보내고 순번 PK 는 내보내지 않는다")
     void 목록_응답() throws Exception {
         Notification n = new Notification(1L, "ORDER_PAID", "결제 완료", "주문 #1", "https://x.posselect.com/a", "k");
-        when(service.inbox("sub-1", 20)).thenReturn(Optional.of(new Inbox(1, List.of(n))));
+        when(service.inbox("sub-1", 1, 10, true, "ORDER_PAID"))
+                .thenReturn(Optional.of(new Inbox(3, List.of(n), 11, 1, 10, 2)));
 
-        mvc.perform(get("/api/auth/notifications").header("Authorization", BEARER))
+        mvc.perform(get("/api/auth/notifications")
+                        .param("page", "1")
+                        .param("size", "10")
+                        .param("unreadOnly", "true")
+                        .param("type", "ORDER_PAID")
+                        .header("Authorization", BEARER))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.unreadCount").value(1))
+                .andExpect(header().string("X-Total-Count", "11"))
+                .andExpect(jsonPath("$.unreadCount").value(3))
+                .andExpect(jsonPath("$.totalElements").value(11))
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.size").value(10))
+                .andExpect(jsonPath("$.totalPages").value(2))
                 .andExpect(jsonPath("$.items[0].id").value(n.getPublicId().toString()))
                 .andExpect(jsonPath("$.items[0].read").value(false))
                 .andExpect(jsonPath("$.items[0].title").value("결제 완료"))
@@ -75,6 +92,23 @@ class NotificationControllerTest {
                         .value(matchesPattern("\\d{4}-\\d{2}-\\d{2}T[\\d:.]+(Z|[+-]\\d{2}:\\d{2})")))
                 .andExpect(jsonPath("$.items[0].memberId").doesNotExist())
                 .andExpect(jsonPath("$.items[0].dedupKey").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("삭제: 내 알림 204, 타인·미존재 404, 읽은 알림 일괄 삭제 204")
+    void 삭제_처리() throws Exception {
+        UUID mine = UUID.randomUUID();
+        UUID notMine = UUID.randomUUID();
+        when(service.delete("sub-1", mine)).thenReturn(true);
+        when(service.delete("sub-1", notMine)).thenReturn(false);
+        when(service.deleteRead("sub-1")).thenReturn(2);
+
+        mvc.perform(delete("/api/auth/notifications/" + mine).header("Authorization", BEARER))
+                .andExpect(status().isNoContent());
+        mvc.perform(delete("/api/auth/notifications/" + notMine).header("Authorization", BEARER))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete("/api/auth/notifications/read").header("Authorization", BEARER))
+                .andExpect(status().isNoContent());
     }
 
     @Test

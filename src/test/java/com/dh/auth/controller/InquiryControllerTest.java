@@ -2,15 +2,19 @@ package com.dh.auth.controller;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +30,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import com.dh.auth.config.CustomerJwtVerifier;
 import com.dh.auth.config.CustomerPrincipal;
 import com.dh.auth.config.ValidationExceptionHandler;
+import com.dh.auth.dto.InquiryDtos.InquiryResponse;
 import com.dh.auth.entity.CustomerInquiry;
 import com.dh.auth.entity.InquiryCategory;
 import com.dh.auth.service.InquiryService;
@@ -53,7 +58,7 @@ class InquiryControllerTest {
     }
 
     @Test
-    @DisplayName("유효한 JWT 가 없으면(위조 X-User-Id 포함) 생성·목록·상세 전부 401")
+    @DisplayName("유효한 JWT 가 없으면(위조 X-User-Id 포함) 생성·목록·상세·수정·삭제 전부 401")
     void 토큰이_없으면_401() throws Exception {
         mvc.perform(post("/api/inquiries")
                         .header("X-User-Id", "sub-1")
@@ -64,6 +69,69 @@ class InquiryControllerTest {
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/inquiries/1").header("X-User-Id", "sub-1"))
                 .andExpect(status().isUnauthorized());
+        mvc.perform(put("/api/inquiries/1")
+                        .header("X-User-Id", "sub-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_BODY))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(delete("/api/inquiries/1").header("X-User-Id", "sub-1"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("문의 수정: OPEN 200, 미존재·타인 404, 답변 완료 409, 입력 오류 400")
+    void 문의_수정() throws Exception {
+        CustomerInquiry updated = sampleInquiry(10L, "sub-1");
+        when(service.updateMine(eq("sub-1"), eq(10L), any())).thenReturn(InquiryResponse.from(updated));
+        when(service.updateMine(eq("sub-1"), eq(99L), any())).thenThrow(new NoSuchElementException("문의를 찾을 수 없습니다."));
+        when(service.updateMine(eq("sub-1"), eq(20L), any()))
+                .thenThrow(new IllegalStateException("답변이 완료된 문의는 수정할 수 없습니다."));
+
+        mvc.perform(put("/api/inquiries/10")
+                        .header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_BODY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(10));
+
+        mvc.perform(put("/api/inquiries/99")
+                        .header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_BODY))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("문의를 찾을 수 없습니다."));
+
+        mvc.perform(put("/api/inquiries/20")
+                        .header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_BODY))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("답변이 완료된 문의는 수정할 수 없습니다."));
+
+        mvc.perform(put("/api/inquiries/10")
+                        .header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"category\":\"ORDER\",\"title\":\"\",\"content\":\"내용\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").exists());
+    }
+
+    @Test
+    @DisplayName("문의 삭제: OPEN 204, 미존재·타인 404, 답변 완료 409")
+    void 문의_삭제() throws Exception {
+        doThrow(new NoSuchElementException("문의를 찾을 수 없습니다.")).when(service).deleteMine("sub-1", 99L);
+        doThrow(new IllegalStateException("답변이 완료된 문의는 삭제할 수 없습니다.")).when(service).deleteMine("sub-1", 20L);
+
+        mvc.perform(delete("/api/inquiries/10").header("Authorization", BEARER))
+                .andExpect(status().isNoContent());
+
+        mvc.perform(delete("/api/inquiries/99").header("Authorization", BEARER))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("문의를 찾을 수 없습니다."));
+
+        mvc.perform(delete("/api/inquiries/20").header("Authorization", BEARER))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("답변이 완료된 문의는 삭제할 수 없습니다."));
     }
 
     @Test

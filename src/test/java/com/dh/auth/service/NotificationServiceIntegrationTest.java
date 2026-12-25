@@ -152,6 +152,76 @@ class NotificationServiceIntegrationTest {
         assertThat(notificationRepository.existsById(idOf(n))).isFalse();
     }
 
+    @Test
+    @DisplayName("페이지네이션·unreadOnly·type 필터가 실제 Postgres 에서 정확히 동작한다")
+    void 목록_페이지네이션_및_필터() {
+        String sub = newMember();
+        notificationService.create(sub, "ORDER_PAID", "결제 1", "b", "https://customer.posselect.com/1", "o1");
+        notificationService.create(sub, "INQUIRY_ANSWERED", "답변 1", "b", "https://customer.posselect.com/2", "i1");
+        notificationService.create(sub, "ORDER_PAID", "결제 2", "b", "https://customer.posselect.com/3", "o2");
+        notificationService.create(sub, "INQUIRY_ANSWERED", "답변 2", "b", "https://customer.posselect.com/4", "i2");
+
+        // 답변 2(i2)를 읽음 처리
+        UUID i2Id = notificationService.inbox(sub, 0, 10, false, "INQUIRY_ANSWERED")
+                .orElseThrow().items().get(0).getPublicId();
+        assertThat(notificationService.markRead(sub, i2Id)).isTrue();
+
+        Inbox page0 = notificationService.inbox(sub, 0, 2, false, null).orElseThrow();
+        assertThat(page0.totalElements()).isEqualTo(4);
+        assertThat(page0.totalPages()).isEqualTo(2);
+        assertThat(page0.page()).isEqualTo(0);
+        assertThat(page0.size()).isEqualTo(2);
+        assertThat(page0.unreadCount()).isEqualTo(3);
+        assertThat(page0.items()).extracting(Notification::getDedupKey).containsExactly("i2", "o2");
+
+        Inbox page1 = notificationService.inbox(sub, 1, 2, false, null).orElseThrow();
+        assertThat(page1.items()).extracting(Notification::getDedupKey).containsExactly("i1", "o1");
+
+        Inbox unreadOnly = notificationService.inbox(sub, 0, 10, true, null).orElseThrow();
+        assertThat(unreadOnly.totalElements()).isEqualTo(3);
+        assertThat(unreadOnly.items()).extracting(Notification::getDedupKey).containsExactly("o2", "i1", "o1");
+
+        Inbox byType = notificationService.inbox(sub, 0, 10, false, "INQUIRY_ANSWERED").orElseThrow();
+        assertThat(byType.totalElements()).isEqualTo(2);
+        assertThat(byType.unreadCount()).as("unreadCount 는 필터와 무관하게 전체 미읽음").isEqualTo(3);
+        assertThat(byType.items()).extracting(Notification::getDedupKey).containsExactly("i2", "i1");
+
+        Inbox byTypeAndUnread = notificationService.inbox(sub, 0, 10, true, "INQUIRY_ANSWERED").orElseThrow();
+        assertThat(byTypeAndUnread.totalElements()).isEqualTo(1);
+        assertThat(byTypeAndUnread.items()).extracting(Notification::getDedupKey).containsExactly("i1");
+    }
+
+    @Test
+    @DisplayName("알림 단건 삭제는 본인 것만 지우고, 읽은 알림 일괄 삭제는 안 읽은 알림과 타인 알림을 보존한다")
+    void 알림_삭제_소유자_격리_및_읽음_일괄삭제() {
+        String owner = newMember();
+        String other = newMember();
+        create(owner, "k1");
+        create(owner, "k2");
+        create(owner, "k3");
+        create(other, "other-read");
+
+        var ownerItems = notificationService.inbox(owner, 0, 10, false, null).orElseThrow().items();
+        UUID k3 = ownerItems.get(0).getPublicId();
+        UUID k2 = ownerItems.get(1).getPublicId();
+        UUID otherId = notificationService.inbox(other, 0, 10, false, null).orElseThrow().items().get(0).getPublicId();
+
+        assertThat(notificationService.markRead(owner, k2)).isTrue();
+        assertThat(notificationService.markRead(other, otherId)).isTrue();
+
+        assertThat(notificationService.delete(other, k3)).as("타인 알림 삭제 거부").isFalse();
+        assertThat(notificationService.delete(owner, UUID.randomUUID())).as("없는 알림 삭제").isFalse();
+        assertThat(notificationService.delete(owner, k3)).isTrue();
+
+        assertThat(notificationService.deleteRead(owner)).isEqualTo(1);
+        Inbox remainingOwner = notificationService.inbox(owner, 0, 10, false, null).orElseThrow();
+        assertThat(remainingOwner.items()).extracting(Notification::getDedupKey).containsExactly("k1");
+        assertThat(remainingOwner.unreadCount()).isEqualTo(1);
+
+        Inbox remainingOther = notificationService.inbox(other, 0, 10, false, null).orElseThrow();
+        assertThat(remainingOther.items()).extracting(Notification::getDedupKey).containsExactly("other-read");
+    }
+
     private Long idOf(Notification n) {
         return n.getId();
     }

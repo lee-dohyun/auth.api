@@ -1,6 +1,7 @@
 package com.dh.auth.service;
 
 import java.time.Instant;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 
 import org.slf4j.Logger;
@@ -12,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.dh.auth.dto.InquiryDtos.CreateInquiryRequest;
+import com.dh.auth.dto.InquiryDtos.InquiryResponse;
+import com.dh.auth.dto.InquiryDtos.UpdateInquiryRequest;
 import com.dh.auth.entity.CustomerInquiry;
 import com.dh.auth.entity.InquiryStatus;
 import com.dh.auth.repository.CustomerInquiryRepository;
@@ -80,6 +83,42 @@ public class InquiryService {
     @Transactional(readOnly = true)
     public Optional<CustomerInquiry> getMine(String userId, Long id) {
         return repository.findByIdAndUserId(id, userId);
+    }
+
+    /**
+     * 본인 문의 수정({@code OPEN} 상태만 허용, gateway#463).
+     * 소유자가 다르거나 없는 문의는 {@link NoSuchElementException}(404), 답변 완료 문의는
+     * {@link IllegalStateException}(409)을 던진다.
+     */
+    @Transactional
+    public InquiryResponse updateMine(String userId, Long id, UpdateInquiryRequest request) {
+        CustomerInquiry inquiry = repository.findByIdAndUserId(id, userId)
+                .orElseThrow(() -> new NoSuchElementException("문의를 찾을 수 없습니다."));
+        if (inquiry.getStatus() != InquiryStatus.OPEN) {
+            throw new IllegalStateException("답변이 완료된 문의는 수정할 수 없습니다.");
+        }
+        inquiry.update(
+                request.category(),
+                request.orderId(),
+                request.title().trim(),
+                request.content().trim(),
+                Instant.now());
+        return InquiryResponse.from(repository.save(inquiry));
+    }
+
+    /**
+     * 본인 문의 삭제({@code OPEN} 상태만 허용, gateway#463).
+     * 소유자가 다르거나 없는 문의는 {@link NoSuchElementException}(404), 답변 완료 문의는
+     * {@link IllegalStateException}(409)을 던진다.
+     */
+    @Transactional
+    public void deleteMine(String userId, Long id) {
+        CustomerInquiry inquiry = repository.findByIdAndUserId(id, userId)
+                .orElseThrow(() -> new NoSuchElementException("문의를 찾을 수 없습니다."));
+        if (inquiry.getStatus() != InquiryStatus.OPEN) {
+            throw new IllegalStateException("답변이 완료된 문의는 삭제할 수 없습니다.");
+        }
+        repository.delete(inquiry);
     }
 
     @Transactional(readOnly = true)

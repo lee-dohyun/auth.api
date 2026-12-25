@@ -108,4 +108,29 @@ class MemberRepositoryIntegrationTest {
     void 없는_회원은_등급이_비어있다() {
         assertThat(memberRepository.findCurrentGradeByKeycloakUserId(UUID.randomUUID().toString())).isEmpty();
     }
+
+    @Test
+    @DisplayName("E.164 전화번호로 회원을 조회할 수 있다(아이디 찾기, gateway#463)")
+    void 전화번호로_회원_조회() {
+        MemberGrade generalGrade = memberGradeRepository.findByCode("GENERAL").orElseThrow();
+        String keycloakUserId = UUID.randomUUID().toString();
+        Member member = new Member(keycloakUserId, generalGrade);
+        member.changePhoneNumber("+821099998888");
+        memberRepository.saveAndFlush(member);
+
+        assertThat(memberRepository.findByCurrentPhoneNumber("+821099998888"))
+                .isPresent()
+                .get()
+                .extracting(Member::getKeycloakUserId)
+                .isEqualTo(keycloakUserId);
+        assertThat(memberRepository.findByCurrentPhoneNumber("+821000001111")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("전체 등급 목록을 sort_order 오름차순으로 조회한다(gateway#463)")
+    void 전체_등급_정렬_조회() {
+        var grades = memberGradeRepository.findAllByOrderBySortOrderAsc();
+        assertThat(grades).isNotEmpty();
+        assertThat(grades).extracting(MemberGrade::getSortOrder).isSorted();
+    }
 }

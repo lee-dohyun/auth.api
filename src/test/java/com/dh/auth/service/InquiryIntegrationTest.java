@@ -1,6 +1,7 @@
 package com.dh.auth.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.verify;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -238,5 +240,50 @@ class InquiryIntegrationTest {
         assertThat(answered).isPresent();
         assertThat(answered.get().getStatus()).isEqualTo(InquiryStatus.ANSWERED);
         assertThat(notificationRepository.count()).isZero();
+    }
+
+    @Test
+    @DisplayName("OPEN 문의는 본인이 수정·삭제할 수 있고, 타인은 404, ANSWERED 는 409 예외가 발생한다")
+    void updateAndDeleteMineLifecycle() {
+        CustomerInquiry open = inquiryService.create(
+                "user-sub-1",
+                new CreateInquiryRequest(InquiryCategory.ORDER, 100L, "원본 제목", "원본 내용"));
+
+        var updated = inquiryService.updateMine(
+                "user-sub-1",
+                open.getId(),
+                new com.dh.auth.dto.InquiryDtos.UpdateInquiryRequest(
+                        InquiryCategory.DELIVERY, 200L, "수정 제목", "수정 내용"));
+        assertThat(updated.category()).isEqualTo(InquiryCategory.DELIVERY);
+        assertThat(updated.orderId()).isEqualTo(200L);
+        assertThat(updated.title()).isEqualTo("수정 제목");
+        assertThat(updated.content()).isEqualTo("수정 내용");
+
+        assertThatThrownBy(() -> inquiryService.updateMine(
+                "user-sub-2",
+                open.getId(),
+                new com.dh.auth.dto.InquiryDtos.UpdateInquiryRequest(
+                        InquiryCategory.OTHER, null, "해킹 시도", "내용")))
+                .isInstanceOf(NoSuchElementException.class);
+        assertThatThrownBy(() -> inquiryService.deleteMine("user-sub-2", open.getId()))
+                .isInstanceOf(NoSuchElementException.class);
+
+        inquiryService.deleteMine("user-sub-1", open.getId());
+        assertThat(inquiryRepository.findById(open.getId())).isEmpty();
+
+        CustomerInquiry answered = inquiryService.create(
+                "user-sub-1",
+                new CreateInquiryRequest(InquiryCategory.PRODUCT, null, "답변될 문의", "본문"));
+        inquiryService.answer(answered.getId(), "답변 완료", "staff-sub-cs-1");
+
+        assertThatThrownBy(() -> inquiryService.updateMine(
+                "user-sub-1",
+                answered.getId(),
+                new com.dh.auth.dto.InquiryDtos.UpdateInquiryRequest(
+                        InquiryCategory.OTHER, null, "수정 불가", "내용")))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> inquiryService.deleteMine("user-sub-1", answered.getId()))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(inquiryRepository.findById(answered.getId())).isPresent();
     }
 }

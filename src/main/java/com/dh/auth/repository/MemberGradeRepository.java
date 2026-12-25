@@ -19,4 +19,7 @@ public interface MemberGradeRepository extends JpaRepository<MemberGrade, Long> 
      * (기준이 정해지지 않은 등급을 자동으로 부여할 수는 없다).
      */
     List<MemberGrade> findByMinSpendAmountIsNotNullOrderByMinSpendAmountDesc();
+
+    /** 전체 등급 혜택표 조회용(gateway#463). 노출 순서({@code sort_order}) 오름차순. */
+    List<MemberGrade> findAllByOrderBySortOrderAsc();
 }

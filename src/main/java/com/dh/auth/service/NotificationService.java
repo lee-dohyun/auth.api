@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,15 +16,15 @@ import com.dh.auth.repository.MemberRepository;
 import com.dh.auth.repository.NotificationRepository;
 
 /**
- * 회원 알림함(gateway#180). 등록은 클러스터 내부 서비스가, 조회·읽음 처리는 회원 본인이 한다.
+ * 회원 알림함(gateway#180, gateway#463). 등록은 클러스터 내부 서비스가, 조회·읽음·삭제 처리는 회원 본인이 한다.
  *
  * <p>클래스 레벨 {@code @Transactional(readOnly = true)} 를 걸지 않는다 — 쓰기 메서드가 섞여 있는
- * 클래스에 걸면 전파 함정으로 UPDATE 가 조용히 사라진다(캐논 §트랜잭션).
+ * 클래스에 걸면 전파 함정으로 UPDATE/DELETE 가 조용히 사라진다(캐논 §트랜잭션).
  */
 @Service
 public class NotificationService {
 
-    /** 알림함이 한 번에 보여 주는 최대 건수. 헤더 드롭다운용이라 페이지를 넘기지 않는다. */
+    /** 알림함이 한 번에 보여 주는 최대 건수. */
     public static final int MAX_LIST_SIZE = 50;
 
     private final NotificationRepository notificationRepository;
@@ -36,7 +37,16 @@ public class NotificationService {
 
     public enum CreateResult { CREATED, DUPLICATE, MEMBER_NOT_FOUND }
 
-    public record Inbox(long unreadCount, List<Notification> items) {
+    public record Inbox(
+            long unreadCount,
+            List<Notification> items,
+            long totalElements,
+            int page,
+            int size,
+            int totalPages) {
+        public Inbox(long unreadCount, List<Notification> items) {
+            this(unreadCount, items, items.size(), 0, items.size(), items.isEmpty() ? 0 : 1);
+        }
     }
 
     /**
@@ -60,14 +70,48 @@ public class NotificationService {
         return CreateResult.CREATED;
     }
 
-    /** 최신순 알림과 안 읽은 개수. 로컬 회원 행이 없는 sub 는 empty. */
+    /** 최신순 알림과 안 읽은 개수(첫 페이지, 필터 없음). 로컬 회원 행이 없는 sub 는 empty. */
     @Transactional(readOnly = true)
     public Optional<Inbox> inbox(String keycloakUserId, int size) {
-        int limit = Math.max(1, Math.min(size, MAX_LIST_SIZE));
-        return memberRepository.findByKeycloakUserId(keycloakUserId).map(member -> new Inbox(
-                notificationRepository.countByMemberIdAndReadAtIsNull(member.getId()),
-                notificationRepository.findByMemberIdOrderByCreatedAtDescIdDesc(
-                        member.getId(), PageRequest.of(0, limit))));
+        return inbox(keycloakUserId, 0, size, false, null);
+    }
+
+    /**
+     * 페이지네이션·필터가 적용된 최신순 알림 목록과 전체 안 읽은 개수(gateway#463).
+     * {@code unreadCount} 는 필터·페이지와 무관하게 회원의 전체 미읽음 건수다.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Inbox> inbox(String keycloakUserId, int page, int size, boolean unreadOnly, String type) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, MAX_LIST_SIZE));
+        String normalizedType = (type == null || type.isBlank()) ? null : type.trim();
+        PageRequest pageable = PageRequest.of(safePage, safeSize);
+
+        return memberRepository.findByKeycloakUserId(keycloakUserId).map(member -> {
+            Long memberId = member.getId();
+            Page<Notification> result = fetchPage(memberId, unreadOnly, normalizedType, pageable);
+            return new Inbox(
+                    notificationRepository.countByMemberIdAndReadAtIsNull(memberId),
+                    result.getContent(),
+                    result.getTotalElements(),
+                    safePage,
+                    safeSize,
+                    result.getTotalPages());
+        });
+    }
+
+    private Page<Notification> fetchPage(Long memberId, boolean unreadOnly, String type, PageRequest pageable) {
+        if (unreadOnly && type != null) {
+            return notificationRepository.findByMemberIdAndTypeAndReadAtIsNullOrderByCreatedAtDescIdDesc(
+                    memberId, type, pageable);
+        }
+        if (unreadOnly) {
+            return notificationRepository.findByMemberIdAndReadAtIsNullOrderByCreatedAtDescIdDesc(memberId, pageable);
+        }
+        if (type != null) {
+            return notificationRepository.findByMemberIdAndTypeOrderByCreatedAtDescIdDesc(memberId, type, pageable);
+        }
+        return notificationRepository.findByMemberIdOrderByCreatedAtDescIdDesc(memberId, pageable);
     }
 
     /** 헤더 배지용. 회원 행이 없으면 empty. */
@@ -99,6 +143,29 @@ public class NotificationService {
     public int markAllRead(String keycloakUserId) {
         return memberRepository.findByKeycloakUserId(keycloakUserId)
                 .map(member -> notificationRepository.markAllRead(member.getId(), LocalDateTime.now()))
+                .orElse(0);
+    }
+
+    /**
+     * 알림 단건 삭제(gateway#463). 내 알림이 아니거나 없는 id 면 false — 호출부가 404 로 응답한다.
+     */
+    @Transactional
+    public boolean delete(String keycloakUserId, UUID publicId) {
+        Optional<Member> member = memberRepository.findByKeycloakUserId(keycloakUserId);
+        if (member.isEmpty()) {
+            return false;
+        }
+        return notificationRepository.deleteByPublicIdAndMemberId(publicId, member.get().getId()) > 0;
+    }
+
+    /**
+     * 읽은 알림만 일괄 삭제한다(gateway#463). 안 읽은 알림은 남긴다.
+     * 회원 행이 없으면 0 을 반환한다(멱등).
+     */
+    @Transactional
+    public int deleteRead(String keycloakUserId) {
+        return memberRepository.findByKeycloakUserId(keycloakUserId)
+                .map(member -> notificationRepository.deleteByMemberIdAndReadAtIsNotNull(member.getId()))
                 .orElse(0);
     }
 }

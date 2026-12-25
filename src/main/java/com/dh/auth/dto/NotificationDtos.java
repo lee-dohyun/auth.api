@@ -46,7 +46,20 @@ public final class NotificationDtos {
         }
     }
 
-    public record InboxResponse(long unreadCount, List<NotificationResponse> items) {
+    /**
+     * 알림 목록 응답. {@code posselect-shell} 헤더 호환을 위해 {@code unreadCount}·{@code items} 를
+     * 그대로 유지하면서 페이지네이션 메타데이터를 추가한다(gateway#463).
+     */
+    public record InboxResponse(
+            long unreadCount,
+            List<NotificationResponse> items,
+            long totalElements,
+            int page,
+            int size,
+            int totalPages) {
+        public InboxResponse(long unreadCount, List<NotificationResponse> items) {
+            this(unreadCount, items, items.size(), 0, items.size(), items.isEmpty() ? 0 : 1);
+        }
     }
 
     public record UnreadCountResponse(long unreadCount) {

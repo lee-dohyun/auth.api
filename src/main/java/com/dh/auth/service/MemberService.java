@@ -127,6 +127,17 @@ public class MemberService {
     }
 
     /**
+     * E.164 정규화된 휴대폰 번호로 로컬 회원을 조회한다(gateway#463).
+     *
+     * @param e164PhoneNumber E.164 정규형 전화번호(예: {@code +821012345678})
+     * @return 로컬 {@link Member}(없으면 empty)
+     */
+    @Transactional(readOnly = true)
+    public java.util.Optional<Member> findByPhoneNumber(String e164PhoneNumber) {
+        return memberRepository.findByCurrentPhoneNumber(e164PhoneNumber);
+    }
+
+    /**
      * 마케팅 정보 수신 동의 여부를 변경한다.
      *
      * <p>동일한 값으로 다시 호출해도 {@link Member#changeMarketingOptIn(boolean)} 이 시각을 덮어쓰지 않는다.

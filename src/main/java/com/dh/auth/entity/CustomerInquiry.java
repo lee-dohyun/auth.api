@@ -79,6 +79,14 @@ public class CustomerInquiry {
         this.updatedAt = now;
     }
 
+    public void update(InquiryCategory category, Long orderId, String title, String content, Instant now) {
+        this.category = category;
+        this.orderId = orderId;
+        this.title = title;
+        this.content = content;
+        this.updatedAt = now;
+    }
+
     public void answer(String answerContent, String answeredBySub, Instant now) {
         this.status = InquiryStatus.ANSWERED;
         this.answerContent = answerContent;

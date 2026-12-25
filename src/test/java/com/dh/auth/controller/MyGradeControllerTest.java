@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +19,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import com.dh.auth.config.CustomerJwtVerifier;
 import com.dh.auth.config.CustomerPrincipal;
 import com.dh.auth.service.MyGradeService;
+import com.dh.auth.service.MyGradeService.GradeBenefit;
 import com.dh.auth.service.MyGradeService.MyGrade;
 import com.dh.auth.service.MyGradeService.NextGrade;
 
@@ -56,12 +58,17 @@ class MyGradeControllerTest {
     }
 
     @Test
-    @DisplayName("등급·혜택·다음 등급·남은 금액을 JSON 으로 돌려준다")
+    @DisplayName("등급·혜택·기준액·구매확정액·전체 등급표·다음 등급·남은 금액을 JSON 으로 돌려준다")
     void 정상_응답() throws Exception {
         when(service.find("sub-1")).thenReturn(Optional.of(new MyGrade(
                 "SILVER", "실버", new BigDecimal("2.00"), 6,
+                new BigDecimal("300000.00"),
+                new BigDecimal("450000.00"),
                 new NextGrade("GOLD", "골드", new BigDecimal("5.00"), new BigDecimal("1000000.00")),
-                new BigDecimal("550000.00"))));
+                new BigDecimal("550000.00"),
+                List.of(
+                        new GradeBenefit("GENERAL", "일반", new BigDecimal("0.00"), new BigDecimal("0.00"), 1),
+                        new GradeBenefit("SILVER", "실버", new BigDecimal("2.00"), new BigDecimal("300000.00"), 2)))));
 
         mvc.perform(get("/api/auth/me/grade").header("Authorization", BEARER))
                 .andExpect(status().isOk())
@@ -69,19 +76,29 @@ class MyGradeControllerTest {
                 .andExpect(jsonPath("$.name").value("실버"))
                 .andExpect(jsonPath("$.discountRate").value(2.00))
                 .andExpect(jsonPath("$.windowMonths").value(6))
+                .andExpect(jsonPath("$.currentMinSpendAmount").value(300000.00))
+                .andExpect(jsonPath("$.confirmedSpendAmount").value(450000.00))
                 .andExpect(jsonPath("$.nextGrade.code").value("GOLD"))
                 .andExpect(jsonPath("$.nextGrade.minSpendAmount").value(1000000.00))
-                .andExpect(jsonPath("$.amountToNextGrade").value(550000.00));
+                .andExpect(jsonPath("$.amountToNextGrade").value(550000.00))
+                .andExpect(jsonPath("$.grades[0].code").value("GENERAL"))
+                .andExpect(jsonPath("$.grades[1].code").value("SILVER"));
     }
 
     @Test
     @DisplayName("최고 등급이면 nextGrade 와 amountToNextGrade 가 null 로 내려간다")
     void 최고_등급() throws Exception {
         when(service.find("sub-1")).thenReturn(Optional.of(new MyGrade(
-                "VIP", "VIP", new BigDecimal("10.00"), 6, null, null)));
+                "VIP", "VIP", new BigDecimal("10.00"), 6,
+                new BigDecimal("3000000.00"),
+                new BigDecimal("4200000.00"),
+                null,
+                null,
+                List.of())));
 
         mvc.perform(get("/api/auth/me/grade").header("Authorization", BEARER))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.confirmedSpendAmount").value(4200000.00))
                 .andExpect(jsonPath("$.nextGrade").value((Object) null))
                 .andExpect(jsonPath("$.amountToNextGrade").value((Object) null));
     }

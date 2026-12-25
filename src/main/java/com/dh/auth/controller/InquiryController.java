@@ -1,15 +1,18 @@
 package com.dh.auth.controller;
 
 import java.util.List;
+import java.util.NoSuchElementException;
 
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -18,8 +21,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.dh.auth.config.CustomerJwtVerifier;
 import com.dh.auth.config.CustomerPrincipal;
+import com.dh.auth.dto.AuthDtos.ErrorResponse;
 import com.dh.auth.dto.InquiryDtos.CreateInquiryRequest;
 import com.dh.auth.dto.InquiryDtos.InquiryResponse;
+import com.dh.auth.dto.InquiryDtos.UpdateInquiryRequest;
 import com.dh.auth.entity.CustomerInquiry;
 import com.dh.auth.service.InquiryService;
 
@@ -91,5 +96,45 @@ public class InquiryController {
         return inquiryService.getMine(principal.userId(), id)
                 .map(inquiry -> ResponseEntity.ok(InquiryResponse.from(inquiry)))
                 .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    /** 본인 문의 수정(OPEN 상태만 허용, gateway#463). 타인·미존재 404, 답변 완료 409. */
+    @PutMapping("/{id}")
+    public ResponseEntity<?> updateMine(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @CookieValue(value = ACCESS_TOKEN_COOKIE, required = false) String accessToken,
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateInquiryRequest request) {
+        CustomerPrincipal principal = customerJwtVerifier.verifyRequest(authorization, accessToken);
+        if (principal == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        try {
+            return ResponseEntity.ok(inquiryService.updateMine(principal.userId(), id, request));
+        } catch (NoSuchElementException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ErrorResponse(e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ErrorResponse(e.getMessage()));
+        }
+    }
+
+    /** 본인 문의 삭제(OPEN 상태만 허용, gateway#463). 타인·미존재 404, 답변 완료 409. */
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> deleteMine(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @CookieValue(value = ACCESS_TOKEN_COOKIE, required = false) String accessToken,
+            @PathVariable Long id) {
+        CustomerPrincipal principal = customerJwtVerifier.verifyRequest(authorization, accessToken);
+        if (principal == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        try {
+            inquiryService.deleteMine(principal.userId(), id);
+            return ResponseEntity.noContent().build();
+        } catch (NoSuchElementException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ErrorResponse(e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ErrorResponse(e.getMessage()));
+        }
     }
 }

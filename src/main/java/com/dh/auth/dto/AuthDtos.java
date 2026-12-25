@@ -88,9 +88,14 @@ public class AuthDtos {
         }
     }
 
+    /**
+     * 아이디 찾기 요청(gateway#463). {@code phoneNumber} 또는 {@code joinDate} 중 최소 하나를 입력해야 하며,
+     * 둘 다 비어 있으면 컨트롤러가 400 을 반환한다.
+     */
     public record FindIdRequest(
             @NotBlank(message = "{validation.name.required}") String name,
-            @NotBlank(message = "{validation.joinDate.required}") String joinDate) {
+            String joinDate,
+            String phoneNumber) {
     }
 
     public record FindIdResponse(String maskedEmail) {

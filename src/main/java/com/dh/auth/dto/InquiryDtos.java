@@ -23,6 +23,13 @@ public final class InquiryDtos {
             @NotBlank @Size(min = 1, max = 5000) String content) {
     }
 
+    public record UpdateInquiryRequest(
+            @NotNull InquiryCategory category,
+            Long orderId,
+            @NotBlank @Size(min = 1, max = 200) String title,
+            @NotBlank @Size(min = 1, max = 5000) String content) {
+    }
+
     public record AnswerInquiryRequest(
             @NotBlank @Size(min = 1, max = 5000) String answerContent) {
     }

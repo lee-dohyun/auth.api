@@ -42,6 +42,7 @@ import com.dh.auth.service.EmailVerificationService;
 import com.dh.auth.service.MemberPurgeService;
 import com.dh.auth.service.MemberService;
 import com.dh.auth.service.PhoneVerificationService;
+import com.dh.auth.support.PhoneNumbers;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -390,12 +391,41 @@ public class AuthController {
     }
 
     /**
-     * 이름 + 가입일로 이메일을 찾는다. 정확히 하나만 일치하면 마스킹된 이메일을 200으로,
-     * 일치하는 계정이 없거나 특정할 수 없으면(동명이인 등) 404를 반환한다.
+     * 이름 + 휴대폰 번호(또는 가입일)로 이메일을 찾는다(gateway#463).
+     *
+     * <p>{@code phoneNumber} 가 있으면 E.164 로 정규화해 로컬 회원({@code members.current_phone_number})과
+     * Keycloak 계정을 조회하고 이름이 정확히 일치하면 마스킹된 이메일을 200 으로 반환한다.
+     * 없으면 404(가입일 방식과 동일한 빈 본문으로 계정 존재 여부를 노출하지 않는다).
+     * 둘 다 비어 있거나 휴대폰 번호 형식이 유효하지 않으면 400 을 반환한다.
      */
     @PostMapping("/api/auth/find-id")
-    public ResponseEntity<FindIdResponse> findId(@Valid @RequestBody FindIdRequest request) {
-        return keycloakClient.findEmailByNameAndJoinDate(request.name(), request.joinDate())
+    public ResponseEntity<?> findId(@Valid @RequestBody FindIdRequest request) {
+        String phoneNumber = request.phoneNumber() == null ? "" : request.phoneNumber().trim();
+        String joinDate = request.joinDate() == null ? "" : request.joinDate().trim();
+
+        if (phoneNumber.isEmpty() && joinDate.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(new ErrorResponse(messages.get("validation.findId.target.required")));
+        }
+
+        if (!phoneNumber.isEmpty()) {
+            String e164 = PhoneNumbers.toE164(phoneNumber).orElse(null);
+            if (e164 == null) {
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                        .body(new ErrorResponse(messages.get("validation.phone.invalid")));
+            }
+            String expectedName = request.name().trim();
+            return memberService.findByPhoneNumber(e164)
+                    .flatMap(member -> keycloakClient.findUserById(member.getKeycloakUserId()))
+                    .filter(user -> user.name() != null
+                            && user.name().trim().equals(expectedName)
+                            && user.email() != null
+                            && !user.email().isBlank())
+                    .map(user -> ResponseEntity.ok(new FindIdResponse(maskEmail(user.email()))))
+                    .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+        }
+
+        return keycloakClient.findEmailByNameAndJoinDate(request.name(), joinDate)
                 .map(email -> ResponseEntity.ok(new FindIdResponse(maskEmail(email))))
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).build());
     }

@@ -79,6 +79,8 @@ class MyGradeServiceTest {
         vip = grade(4, "VIP", "VIP", "10.00", "3000000");
         when(memberGradeRepository.findByMinSpendAmountIsNotNullOrderByMinSpendAmountDesc())
                 .thenReturn(List.of(vip, gold, silver, general));
+        when(memberGradeRepository.findAllByOrderBySortOrderAsc())
+                .thenReturn(List.of(general, silver, gold, vip));
         service = new MyGradeService(memberRepository, memberGradeRepository, orderApiClient, 6);
     }
 
@@ -102,7 +104,7 @@ class MyGradeServiceTest {
     }
 
     @Test
-    @DisplayName("현재 등급·할인율과 바로 위 등급, 남은 금액을 돌려준다")
+    @DisplayName("현재 등급·할인율·기준액·실제 구매확정액·전체 혜택표·다음 등급·남은 금액을 돌려준다")
     void 다음_등급까지_남은_금액() {
         currentGrade(silver);
         confirmed(Map.of(SUB, new BigDecimal("450000.00"), "other", new BigDecimal("9999999")));
@@ -113,11 +115,15 @@ class MyGradeServiceTest {
         assertThat(result.name()).isEqualTo("실버");
         assertThat(result.discountRate()).isEqualByComparingTo("2.00");
         assertThat(result.windowMonths()).isEqualTo(6);
+        assertThat(result.currentMinSpendAmount()).isEqualByComparingTo("300000");
+        assertThat(result.confirmedSpendAmount()).isEqualByComparingTo("450000.00");
         assertThat(result.nextGrade().code()).isEqualTo("GOLD");
         assertThat(result.nextGrade().name()).isEqualTo("골드");
         assertThat(result.nextGrade().discountRate()).isEqualByComparingTo("5.00");
         assertThat(result.nextGrade().minSpendAmount()).isEqualByComparingTo("1000000");
         assertThat(result.amountToNextGrade()).isEqualByComparingTo("550000");
+        assertThat(result.grades()).extracting(MyGradeService.GradeBenefit::code)
+                .containsExactly("GENERAL", "SILVER", "GOLD", "VIP");
     }
 
     @Test
@@ -128,6 +134,7 @@ class MyGradeServiceTest {
 
         MyGrade result = service.find(SUB).orElseThrow();
 
+        assertThat(result.confirmedSpendAmount()).isEqualByComparingTo("0");
         assertThat(result.nextGrade().code()).isEqualTo("SILVER");
         assertThat(result.amountToNextGrade()).isEqualByComparingTo("300000");
     }
@@ -138,24 +145,29 @@ class MyGradeServiceTest {
         currentGrade(general);
         confirmed(Map.of(SUB, new BigDecimal("350000")));
 
-        assertThat(service.find(SUB).orElseThrow().amountToNextGrade()).isEqualByComparingTo("0");
+        MyGrade result = service.find(SUB).orElseThrow();
+        assertThat(result.confirmedSpendAmount()).isEqualByComparingTo("350000");
+        assertThat(result.amountToNextGrade()).isEqualByComparingTo("0");
     }
 
     @Test
-    @DisplayName("최고 등급이면 다음 등급도 남은 금액도 없고 order.api 를 부르지 않는다")
+    @DisplayName("최고 등급이면 다음 등급·남은 금액은 null 이지만 실제 구매확정액은 조회해서 돌려준다")
     void 최고_등급() {
         currentGrade(vip);
+        confirmed(Map.of(SUB, new BigDecimal("4200000.00")));
 
         MyGrade result = service.find(SUB).orElseThrow();
 
         assertThat(result.code()).isEqualTo("VIP");
+        assertThat(result.currentMinSpendAmount()).isEqualByComparingTo("3000000");
+        assertThat(result.confirmedSpendAmount()).isEqualByComparingTo("4200000.00");
         assertThat(result.nextGrade()).isNull();
         assertThat(result.amountToNextGrade()).isNull();
-        verify(orderApiClient, never()).fetchConfirmedPurchase(any(), any());
+        verify(orderApiClient).fetchConfirmedPurchase(eq(SUB), any());
     }
 
     @Test
-    @DisplayName("order.api 집계가 실패하면 등급은 보여 주되 남은 금액만 null 이다")
+    @DisplayName("order.api 집계가 실패하면 등급과 혜택표는 보여 주되 구매확정액·남은 금액은 null 이다")
     void 집계_실패() {
         currentGrade(silver);
         when(orderApiClient.fetchConfirmedPurchase(eq(SUB), any()))
@@ -165,6 +177,19 @@ class MyGradeServiceTest {
 
         assertThat(result.code()).isEqualTo("SILVER");
         assertThat(result.nextGrade().code()).isEqualTo("GOLD");
+        assertThat(result.confirmedSpendAmount()).isNull();
+        assertThat(result.amountToNextGrade()).isNull();
+    }
+
+    @Test
+    @DisplayName("order.api 가 null 을 돌려줘도 0원으로 지어내지 않고 null 로 둔다")
+    void 집계_null_응답() {
+        currentGrade(silver);
+        when(orderApiClient.fetchConfirmedPurchase(eq(SUB), any())).thenReturn(null);
+
+        MyGrade result = service.find(SUB).orElseThrow();
+
+        assertThat(result.confirmedSpendAmount()).isNull();
         assertThat(result.amountToNextGrade()).isNull();
     }
 
@@ -172,11 +197,14 @@ class MyGradeServiceTest {
     @DisplayName("현재 등급에 기준 금액이 없으면(산정 대상 밖) 다음 등급을 지어내지 않는다")
     void 기준_없는_등급() {
         currentGrade(grade(9, "STAFF", "임직원", "20.00", null));
+        when(orderApiClient.fetchConfirmedPurchase(eq(SUB), any()))
+                .thenThrow(new OrderApiUnavailableException("down"));
 
         MyGrade result = service.find(SUB).orElseThrow();
 
+        assertThat(result.currentMinSpendAmount()).isNull();
+        assertThat(result.confirmedSpendAmount()).isNull();
         assertThat(result.nextGrade()).isNull();
         assertThat(result.amountToNextGrade()).isNull();
-        verify(orderApiClient, never()).fetchConfirmedPurchase(any(), any());
     }
 }
