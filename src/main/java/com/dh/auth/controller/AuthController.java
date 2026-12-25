@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.dh.auth.config.CustomerJwtVerifier;
 import com.dh.auth.config.CustomerPrincipal;
@@ -31,8 +32,10 @@ import com.dh.auth.dto.AuthDtos.MeResponse;
 import com.dh.auth.dto.AuthDtos.ResendVerificationRequest;
 import com.dh.auth.dto.AuthDtos.ResetPasswordRequest;
 import com.dh.auth.dto.AuthDtos.SignupRequest;
+import com.dh.auth.dto.AuthDtos.UpdateMarketingRequest;
 import com.dh.auth.dto.AuthDtos.UpdateMeRequest;
 import com.dh.auth.dto.AuthDtos.VerifyEmailRequest;
+import com.dh.auth.entity.Member;
 import com.dh.auth.security.KeycloakClient;
 import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
@@ -503,6 +506,13 @@ public class AuthController {
     /**
      * Keycloak customer realm JWT 서명·만료·issuer 를 백엔드에서 직접 재검증해 사용자 정보를 돌려준다
      * (auth.api#82). 게이트웨이 주입 헤더만 실은 위조 호출은 401 로 거부된다.
+     *
+     * <p>로컬 {@code members} 행이 있으면 {@code phoneNumber}·{@code marketingOptIn} 을 함께 채우고,
+     * 없으면 {@code null} 로 두어 하위 호환을 유지한다.
+     *
+     * @author lee-dohyun
+     * @since 2026-12-25
+     * @see <a href="https://github.com/lee-dohyun/auth.api/issues/117">auth.api#117</a>
      */
     @GetMapping("/api/auth/me")
     public ResponseEntity<MeResponse> me(
@@ -512,25 +522,81 @@ public class AuthController {
         if (principal == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        return ResponseEntity.ok(new MeResponse(principal.email(), principal.name()));
+        Member member = memberService.findByKeycloakUserId(principal.userId()).orElse(null);
+        return ResponseEntity.ok(new MeResponse(
+                principal.email(),
+                principal.name(),
+                member != null ? member.getCurrentPhoneNumber() : null,
+                member != null ? Boolean.valueOf(member.isMarketingOptIn()) : null));
     }
 
+    /**
+     * 내 정보(이메일·이름·비밀번호)를 수정한다. 입력값 형식·길이를 {@code @Valid} 로 검증하고,
+     * Keycloak 중복 이메일 충돌(409)은 HTTP 409 와 로케일별 안내 문구로 변환한다.
+     *
+     * @author lee-dohyun
+     * @since 2026-12-25
+     * @see <a href="https://github.com/lee-dohyun/auth.api/issues/117">auth.api#117</a>
+     */
     @PutMapping("/api/auth/me")
-    public ResponseEntity<MeResponse> updateMe(
+    public ResponseEntity<?> updateMe(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @CookieValue(value = ACCESS_TOKEN_COOKIE, required = false) String accessToken,
-            @RequestBody UpdateMeRequest request) {
+            @Valid @RequestBody UpdateMeRequest request) {
         CustomerPrincipal principal = customerJwtVerifier.verifyRequest(authorization, accessToken);
         if (principal == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        MeResponse updated = keycloakClient.updateUserById(
-                principal.userId(),
-                principal.email(),
-                principal.name(),
-                request.email(),
-                request.name(),
-                request.password());
-        return ResponseEntity.ok(updated);
+        MeResponse updated;
+        try {
+            updated = keycloakClient.updateUserById(
+                    principal.userId(),
+                    principal.email(),
+                    principal.name(),
+                    request.email(),
+                    request.name(),
+                    request.password());
+        } catch (ResponseStatusException e) {
+            if (e.getStatusCode() == HttpStatus.CONFLICT) {
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(new ErrorResponse(messages.get("profile.emailInUse")));
+            }
+            throw e;
+        }
+        Member member = memberService.findByKeycloakUserId(principal.userId()).orElse(null);
+        return ResponseEntity.ok(new MeResponse(
+                updated.email(),
+                updated.name(),
+                member != null ? member.getCurrentPhoneNumber() : updated.phoneNumber(),
+                member != null ? Boolean.valueOf(member.isMarketingOptIn()) : updated.marketingOptIn()));
+    }
+
+    /**
+     * 마케팅 정보 수신 동의 여부를 변경한다.
+     *
+     * <p>로그인 후 전용 경로이므로 게이트웨이 {@code PUBLIC_EXACT_PATHS} 등록 대상이 아니다.
+     * 위조 {@code X-User-Id} 헤더 단독 호출을 막기 위해 다른 {@code /api/auth/me} 경로와 동일하게
+     * {@link CustomerJwtVerifier} 로 JWT 서명을 재검증한다.
+     *
+     * @author lee-dohyun
+     * @since 2026-12-25
+     * @see <a href="https://github.com/lee-dohyun/auth.api/issues/117">auth.api#117</a>
+     */
+    @PutMapping("/api/auth/me/marketing")
+    public ResponseEntity<MeResponse> updateMarketing(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @CookieValue(value = ACCESS_TOKEN_COOKIE, required = false) String accessToken,
+            @Valid @RequestBody UpdateMarketingRequest request) {
+        CustomerPrincipal principal = customerJwtVerifier.verifyRequest(authorization, accessToken);
+        if (principal == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return memberService.updateMarketingOptIn(principal.userId(), request.marketingOptIn())
+                .map(member -> ResponseEntity.ok(new MeResponse(
+                        principal.email(),
+                        principal.name(),
+                        member.getCurrentPhoneNumber(),
+                        member.isMarketingOptIn())))
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 }

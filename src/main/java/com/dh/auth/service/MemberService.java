@@ -112,6 +112,40 @@ public class MemberService {
         return OnboardingResult.COMPLETED;
     }
 
+    /**
+     * Keycloak sub 로 로컬 회원을 조회한다.
+     *
+     * @param keycloakUserId Keycloak 불변 sub
+     * @return 로컬 {@link Member}(없으면 empty)
+     * @author lee-dohyun
+     * @since 2026-12-25
+     * @see <a href="https://github.com/lee-dohyun/auth.api/issues/117">auth.api#117</a>
+     */
+    @Transactional(readOnly = true)
+    public java.util.Optional<Member> findByKeycloakUserId(String keycloakUserId) {
+        return memberRepository.findByKeycloakUserId(keycloakUserId);
+    }
+
+    /**
+     * 마케팅 정보 수신 동의 여부를 변경한다.
+     *
+     * <p>동일한 값으로 다시 호출해도 {@link Member#changeMarketingOptIn(boolean)} 이 시각을 덮어쓰지 않는다.
+     *
+     * @param keycloakUserId Keycloak 불변 sub
+     * @param optIn          수신 동의 여부
+     * @return 변경된 회원(로컬 회원 행이 없으면 empty)
+     * @author lee-dohyun
+     * @since 2026-12-25
+     * @see <a href="https://github.com/lee-dohyun/auth.api/issues/117">auth.api#117</a>
+     */
+    @Transactional
+    public java.util.Optional<Member> updateMarketingOptIn(String keycloakUserId, boolean optIn) {
+        return memberRepository.findByKeycloakUserId(keycloakUserId).map(member -> {
+            member.changeMarketingOptIn(optIn);
+            return member;
+        });
+    }
+
     @Transactional(readOnly = true)
     public boolean existsByKeycloakUserId(String keycloakUserId) {
         return memberRepository.findByKeycloakUserId(keycloakUserId).isPresent();

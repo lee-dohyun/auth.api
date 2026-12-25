@@ -4,6 +4,7 @@ import com.dh.auth.support.ValidPhoneNumber;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 public class AuthDtos {
@@ -73,7 +74,18 @@ public class AuthDtos {
     public record LoginRequest(String email, String password, Boolean rememberMe) {
     }
 
-    public record MeResponse(String email, String name) {
+    /**
+     * 내 정보 응답. {@code phoneNumber} 와 {@code marketingOptIn} 은 로컬 {@code members} 행이 있을 때만
+     * 채워지며, 없는 경우 {@code null} 로 내려 기존 호출과의 하위 호환을 유지한다.
+     *
+     * @author lee-dohyun
+     * @since 2026-12-25
+     * @see <a href="https://github.com/lee-dohyun/auth.api/issues/117">auth.api#117</a>
+     */
+    public record MeResponse(String email, String name, String phoneNumber, Boolean marketingOptIn) {
+        public MeResponse(String email, String name) {
+            this(email, name, null, null);
+        }
     }
 
     public record FindIdRequest(
@@ -94,7 +106,28 @@ public class AuthDtos {
             @NotBlank(message = "{validation.password.required}") String newPassword) {
     }
 
-    public record UpdateMeRequest(String email, String name, String password) {
+    /**
+     * 내 정보 수정 요청. 빈 문자열·{@code null} 항목은 수정하지 않고 유지하므로 {@code @NotBlank} 를 두지 않으며,
+     * 비밀번호 최소 길이 정책은 Keycloak({@code PasswordPolicyViolationException})이 단일 기준으로 판정한다.
+     *
+     * @author lee-dohyun
+     * @since 2026-12-25
+     * @see <a href="https://github.com/lee-dohyun/auth.api/issues/117">auth.api#117</a>
+     */
+    public record UpdateMeRequest(
+            @Email(message = "{validation.email.invalid}") @Size(max = 255) String email,
+            @Size(max = 100) String name,
+            @Size(max = 200) String password) {
+    }
+
+    /**
+     * 마케팅 정보 수신 동의 변경 요청.
+     *
+     * @author lee-dohyun
+     * @since 2026-12-25
+     * @see <a href="https://github.com/lee-dohyun/auth.api/issues/117">auth.api#117</a>
+     */
+    public record UpdateMarketingRequest(@NotNull Boolean marketingOptIn) {
     }
 
     public record VerifyEmailRequest(

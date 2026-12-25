@@ -3,6 +3,8 @@ package com.dh.auth.service;
 import java.time.Instant;
 import java.util.Optional;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -18,23 +20,35 @@ import com.dh.auth.repository.CustomerInquiryRepository;
  * 1:1 고객 문의 서비스 (gateway#335).
  *
  * <p>{@link #create} 는 {@link TransactionTemplate} 으로 DB 저장을 먼저 커밋한 뒤
- * 트랜잭션 바깥에서 운영자 알림 메일을 발송한다.
+ * 트랜잭션 바깥에서 운영자 알림 메일을 발송한다. {@link #answer} 는 답변 저장과 같은 트랜잭션에서
+ * 멱등 인앱 알림({@code INQUIRY_ANSWERED})을 생성한다.
+ *
+ * @author lee-dohyun
+ * @since 2026-12-25
+ * @see <a href="https://github.com/lee-dohyun/auth.api/issues/117">auth.api#117</a>
  */
 @Service
 public class InquiryService {
 
+    private static final Logger log = LoggerFactory.getLogger(InquiryService.class);
     private static final int MAX_PAGE_SIZE = 100;
+    private static final String NOTIFICATION_TYPE_ANSWERED = "INQUIRY_ANSWERED";
+    private static final String NOTIFICATION_LINK_INQUIRIES = "https://customer.posselect.com/inquiries";
+    private static final int MAX_NOTIFICATION_BODY_LENGTH = 1000;
 
     private final CustomerInquiryRepository repository;
     private final InquiryNotificationService notificationService;
+    private final NotificationService memberNotificationService;
     private final TransactionTemplate transactionTemplate;
 
     public InquiryService(
             CustomerInquiryRepository repository,
             InquiryNotificationService notificationService,
+            NotificationService memberNotificationService,
             TransactionTemplate transactionTemplate) {
         this.repository = repository;
         this.notificationService = notificationService;
+        this.memberNotificationService = memberNotificationService;
         this.transactionTemplate = transactionTemplate;
     }
 
@@ -84,11 +98,36 @@ public class InquiryService {
         return repository.findById(id);
     }
 
+    /**
+     * 관리자 답변을 저장하고 작성 회원에게 멱등 인앱 알림({@code INQUIRY_ANSWERED})을 생성한다.
+     *
+     * <p>재답변 시에도 {@code dedupKey = "inquiry-answered:" + id} 로 중복 알림이 생기지 않으며,
+     * 로컬 회원 행이 없는 경우에도 답변 저장 자체는 실패시키지 않는다.
+     *
+     * @author lee-dohyun
+     * @since 2026-12-25
+     * @see <a href="https://github.com/lee-dohyun/auth.api/issues/117">auth.api#117</a>
+     */
     @Transactional
     public Optional<CustomerInquiry> answer(Long id, String answerContent, String answeredBySub) {
         return repository.findById(id).map(inquiry -> {
             inquiry.answer(answerContent.trim(), answeredBySub, Instant.now());
-            return repository.save(inquiry);
+            CustomerInquiry saved = repository.save(inquiry);
+            String body = "'" + saved.getTitle() + "' 문의에 대한 답변이 등록되었습니다.";
+            if (body.length() > MAX_NOTIFICATION_BODY_LENGTH) {
+                body = body.substring(0, MAX_NOTIFICATION_BODY_LENGTH);
+            }
+            NotificationService.CreateResult result = memberNotificationService.create(
+                    saved.getUserId(),
+                    NOTIFICATION_TYPE_ANSWERED,
+                    "1:1 문의 답변 등록",
+                    body,
+                    NOTIFICATION_LINK_INQUIRIES,
+                    "inquiry-answered:" + saved.getId());
+            if (result == NotificationService.CreateResult.MEMBER_NOT_FOUND) {
+                log.warn("1:1 문의 답변 알림 생략: 로컬 회원 행 없음. inquiryId={}", saved.getId());
+            }
+            return saved;
         });
     }
 }

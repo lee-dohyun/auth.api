@@ -42,7 +42,9 @@ import com.dh.auth.dto.InquiryDtos.CreateInquiryRequest;
 import com.dh.auth.entity.CustomerInquiry;
 import com.dh.auth.entity.InquiryCategory;
 import com.dh.auth.entity.InquiryStatus;
+import com.dh.auth.entity.Notification;
 import com.dh.auth.repository.CustomerInquiryRepository;
+import com.dh.auth.repository.NotificationRepository;
 import com.dh.auth.security.KeycloakClient;
 
 /**
@@ -76,6 +78,12 @@ class InquiryIntegrationTest {
     @Autowired
     private AdminAuditLogRepository auditLogRepository;
     @Autowired
+    private MemberService memberService;
+    @Autowired
+    private NotificationService notificationService;
+    @Autowired
+    private NotificationRepository notificationRepository;
+    @Autowired
     private JdbcTemplate jdbc;
 
     private static final AdminPrincipal ADMIN =
@@ -83,6 +91,7 @@ class InquiryIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        jdbc.update("DELETE FROM notifications");
         jdbc.update("DELETE FROM customer_inquiries");
         jdbc.update("DELETE FROM admin_audit_logs");
         reset(mailSender);
@@ -193,5 +202,41 @@ class InquiryIntegrationTest {
                 .contains("category=OTHER")
                 .contains("answerLength=")
                 .doesNotContain("김철수", "홍길동", "010-1234-5678", "문의 본문");
+    }
+
+    @Test
+    @DisplayName("문의 답변 등록 시 INQUIRY_ANSWERED 인앱 알림이 멱등 생성되며 재답변해도 중복되지 않는다")
+    void answerCreatesIdempotentInAppNotification() {
+        String memberSub = java.util.UUID.randomUUID().toString();
+        memberService.createMemberForSocialLogin(memberSub);
+        CustomerInquiry inquiry = inquiryService.create(
+                memberSub,
+                new CreateInquiryRequest(InquiryCategory.ORDER, 2002L, "배송지 변경 요청", "주소를 바꾸고 싶습니다."));
+
+        inquiryService.answer(inquiry.getId(), "변경 완료했습니다.", "staff-sub-cs-1");
+        inquiryService.answer(inquiry.getId(), "추가 안내: 내일 출고됩니다.", "staff-sub-cs-1");
+
+        NotificationService.Inbox inbox = notificationService.inbox(memberSub, 10).orElseThrow();
+        assertThat(inbox.items()).hasSize(1);
+        Notification n = inbox.items().get(0);
+        assertThat(n.getType()).isEqualTo("INQUIRY_ANSWERED");
+        assertThat(n.getDedupKey()).isEqualTo("inquiry-answered:" + inquiry.getId());
+        assertThat(n.getLinkUrl()).isEqualTo("https://customer.posselect.com/inquiries");
+        assertThat(n.getTitle()).isNotBlank();
+        assertThat(n.getBody()).contains("배송지 변경 요청");
+    }
+
+    @Test
+    @DisplayName("로컬 회원 행이 없는 사용자의 문의에 답변해도 예외 없이 완료되고 알림은 생성되지 않는다")
+    void answerSucceedsWhenLocalMemberMissing() {
+        CustomerInquiry inquiry = inquiryService.create(
+                "missing-member-sub",
+                new CreateInquiryRequest(InquiryCategory.OTHER, null, "비연동 문의", "본문"));
+
+        var answered = inquiryService.answer(inquiry.getId(), "답변 내용", "staff-sub-cs-1");
+
+        assertThat(answered).isPresent();
+        assertThat(answered.get().getStatus()).isEqualTo(InquiryStatus.ANSWERED);
+        assertThat(notificationRepository.count()).isZero();
     }
 }

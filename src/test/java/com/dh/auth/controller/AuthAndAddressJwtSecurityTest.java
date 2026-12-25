@@ -14,18 +14,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.dh.auth.config.CustomerJwtVerifier;
 import com.dh.auth.config.CustomerPrincipal;
 import com.dh.auth.config.Messages;
+import com.dh.auth.config.ValidationExceptionHandler;
 import com.dh.auth.dto.AuthDtos.MeResponse;
+import com.dh.auth.entity.Member;
+import com.dh.auth.entity.MemberGrade;
 import com.dh.auth.security.KeycloakClient;
 import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
@@ -47,16 +53,21 @@ class AuthAndAddressJwtSecurityTest {
             new CustomerPrincipal("sub-real-1", "real@posselect.com", "홍길동");
 
     private KeycloakClient keycloakClient;
+    private MemberService memberService;
     private MemberPurgeService memberPurgeService;
     private MemberAddressService memberAddressService;
+    private Messages messages;
     private CustomerJwtVerifier verifier;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         keycloakClient = mock(KeycloakClient.class);
+        memberService = mock(MemberService.class);
         memberPurgeService = mock(MemberPurgeService.class);
         memberAddressService = mock(MemberAddressService.class);
+        messages = mock(Messages.class);
+        when(messages.get("profile.emailInUse")).thenReturn("이미 사용 중인 이메일입니다.");
         verifier = mock(CustomerJwtVerifier.class);
         when(verifier.verifyRequest(BEARER, null)).thenReturn(PRINCIPAL);
         when(verifier.verifyRequest(null, "cookie-jwt")).thenReturn(PRINCIPAL);
@@ -66,15 +77,17 @@ class AuthAndAddressJwtSecurityTest {
                 mock(EmailVerificationService.class),
                 mock(EmailOtpService.class),
                 mock(PhoneVerificationService.class),
-                mock(MemberService.class),
+                memberService,
                 memberPurgeService,
                 verifier,
-                mock(Messages.class),
+                messages,
                 ".posselect.com",
                 "https://customer.posselect.com");
         MemberAddressController addressController = new MemberAddressController(memberAddressService, verifier);
 
-        mvc = MockMvcBuilders.standaloneSetup(authController, addressController).build();
+        mvc = MockMvcBuilders.standaloneSetup(authController, addressController)
+                .setControllerAdvice(new ValidationExceptionHandler())
+                .build();
     }
 
     @Test
@@ -94,6 +107,10 @@ class AuthAndAddressJwtSecurityTest {
                 .andExpect(status().isUnauthorized());
         mvc.perform(delete("/api/auth/me")
                         .header("X-User-Email", "victim@posselect.com"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(put("/api/auth/me/marketing")
+                        .header("X-User-Id", "victim-sub")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"marketingOptIn\":true}"))
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/auth/addresses")
                         .header("X-User-Email", "victim@posselect.com"))
@@ -152,5 +169,95 @@ class AuthAndAddressJwtSecurityTest {
         mvc.perform(delete("/api/auth/addresses/42").header("Authorization", BEARER))
                 .andExpect(status().isNoContent());
         verify(memberAddressService).delete("sub-real-1", 42L);
+    }
+
+    @Test
+    @DisplayName("GET /api/auth/me 는 로컬 Member 가 있으면 phoneNumber·marketingOptIn 을 함께 반환한다")
+    void 내정보_조회_로컬_필드_포함() throws Exception {
+        Member member = new Member("sub-real-1", mock(MemberGrade.class));
+        member.changePhoneNumber("+821012345678");
+        member.changeMarketingOptIn(true);
+        when(memberService.findByKeycloakUserId("sub-real-1")).thenReturn(Optional.of(member));
+
+        mvc.perform(get("/api/auth/me").header("Authorization", BEARER))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("real@posselect.com"))
+                .andExpect(jsonPath("$.name").value("홍길동"))
+                .andExpect(jsonPath("$.phoneNumber").value("+821012345678"))
+                .andExpect(jsonPath("$.marketingOptIn").value(true));
+    }
+
+    @Test
+    @DisplayName("PUT /api/auth/me 는 형식·길이 위반 시 400, Keycloak 409 충돌 시 409 한국어 메시지를 반환한다")
+    void 프로필_수정_검증과_409_매핑() throws Exception {
+        mvc.perform(put("/api/auth/me").header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"not-an-email\",\"name\":\"홍길동\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.email").exists());
+
+        String tooLongName = "가".repeat(101);
+        mvc.perform(put("/api/auth/me").header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"" + tooLongName + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.name").exists());
+
+        when(keycloakClient.updateUserById("sub-real-1", "real@posselect.com", "홍길동",
+                "dup@posselect.com", null, null))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."));
+        mvc.perform(put("/api/auth/me").header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"dup@posselect.com\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("이미 사용 중인 이메일입니다."));
+    }
+
+    @Test
+    @DisplayName("PUT /api/auth/me/marketing 은 동의 변경을 저장하고 누락 시 400, 회원 부재 시 404 를 반환한다")
+    void 마케팅_수신동의_변경() throws Exception {
+        Member member = new Member("sub-real-1", mock(MemberGrade.class));
+        member.changePhoneNumber("+821012345678");
+        member.changeMarketingOptIn(false);
+        when(memberService.updateMarketingOptIn("sub-real-1", false)).thenReturn(Optional.of(member));
+
+        mvc.perform(put("/api/auth/me/marketing").header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"marketingOptIn\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.marketingOptIn").value(false))
+                .andExpect(jsonPath("$.phoneNumber").value("+821012345678"));
+
+        mvc.perform(put("/api/auth/me/marketing").header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.marketingOptIn").exists());
+
+        when(memberService.updateMarketingOptIn("sub-real-1", true)).thenReturn(Optional.empty());
+        mvc.perform(put("/api/auth/me/marketing").header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"marketingOptIn\":true}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("배송지 생성·수정 시 컬럼 한도를 초과하면 400 Bad Request 를 반환한다")
+    void 배송지_컬럼_한도_검증_400() throws Exception {
+        String overLabel = "가".repeat(31);
+        String overBody = "{\"label\":\"" + overLabel + "\",\"recipientName\":\"홍길동\","
+                + "\"phoneNumber\":\"01012345678\",\"zipCode\":\"06000\",\"address1\":\"서울시\"}";
+
+        mvc.perform(post("/api/auth/addresses").header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON).content(overBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.label").exists());
+
+        String overZipBody = "{\"label\":\"집\",\"recipientName\":\"홍길동\","
+                + "\"phoneNumber\":\"01012345678\",\"zipCode\":\"12345678901\",\"address1\":\"서울시\"}";
+        mvc.perform(put("/api/auth/addresses/1").header("Authorization", BEARER)
+                        .contentType(MediaType.APPLICATION_JSON).content(overZipBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.zipCode").exists());
     }
 }

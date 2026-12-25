@@ -6,11 +6,13 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * auth.api는 더 이상 자체적으로 사용자를 저장하거나 JWT를 서명하지 않는다.
@@ -494,12 +496,17 @@ public class KeycloakClient {
             fields.put("firstName", newName);
         }
         if (!fields.isEmpty()) {
-            restClient.put()
-                    .uri("/admin/realms/{realm}/users/{id}", realm, userId)
-                    .header("Authorization", "Bearer " + token)
-                    .body(fields)
-                    .retrieve()
-                    .toBodilessEntity();
+            try {
+                restClient.put()
+                        .uri("/admin/realms/{realm}/users/{id}", realm, userId)
+                        .header("Authorization", "Bearer " + token)
+                        .body(fields)
+                        .retrieve()
+                        .toBodilessEntity();
+            } catch (HttpClientErrorException.Conflict e) {
+                // 이메일/username 중복 시 미처리 500 대신 409 Conflict 로 변환한다 (auth.api#117).
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다.", e);
+            }
         }
 
         String finalEmail = (newEmail != null && !newEmail.isBlank()) ? newEmail : currentEmail;
