@@ -1,6 +1,7 @@
 package com.dh.auth.service;
 
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 
@@ -39,6 +40,13 @@ public class InquiryService {
     private static final String NOTIFICATION_LINK_INQUIRIES = "https://customer.posselect.com/inquiries";
     private static final int MAX_NOTIFICATION_BODY_LENGTH = 1000;
 
+    /**
+     * 문의일부터 3년 보관한다(gateway#446). 근거: 전자상거래법 시행령 제6조 제1항 제4호
+     * "소비자의 불만 또는 분쟁처리에 관한 기록: 3년".
+     */
+    private static final int RETENTION_YEARS = 3;
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
     private final CustomerInquiryRepository repository;
     private final InquiryNotificationService notificationService;
     private final NotificationService memberNotificationService;
@@ -53,6 +61,16 @@ public class InquiryService {
         this.notificationService = notificationService;
         this.memberNotificationService = memberNotificationService;
         this.transactionTemplate = transactionTemplate;
+    }
+
+    /** 이 시각 이전(같은 시각 포함)에 접수된 문의는 보관 기간이 끝났다. */
+    static Instant retentionCutoff(Instant now) {
+        return now.atZone(SEOUL).minusYears(RETENTION_YEARS).toInstant();
+    }
+
+    @Transactional
+    public int purgeExpired(Instant now) {
+        return repository.deleteCreatedAtOrBefore(retentionCutoff(now));
     }
 
     /**

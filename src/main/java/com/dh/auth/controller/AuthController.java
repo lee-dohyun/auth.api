@@ -39,8 +39,8 @@ import com.dh.auth.entity.Member;
 import com.dh.auth.security.KeycloakClient;
 import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
-import com.dh.auth.service.MemberPurgeService;
 import com.dh.auth.service.MemberService;
+import com.dh.auth.service.MemberWithdrawalService;
 import com.dh.auth.service.PhoneVerificationService;
 import com.dh.auth.support.PhoneNumbers;
 
@@ -63,7 +63,7 @@ public class AuthController {
     private final EmailOtpService emailOtpService;
     private final PhoneVerificationService phoneVerificationService;
     private final MemberService memberService;
-    private final MemberPurgeService memberPurgeService;
+    private final MemberWithdrawalService memberWithdrawalService;
     private final CustomerJwtVerifier customerJwtVerifier;
     private final Messages messages;
 
@@ -73,7 +73,7 @@ public class AuthController {
             EmailOtpService emailOtpService,
             PhoneVerificationService phoneVerificationService,
             MemberService memberService,
-            MemberPurgeService memberPurgeService,
+            MemberWithdrawalService memberWithdrawalService,
             CustomerJwtVerifier customerJwtVerifier,
             Messages messages,
             @Value("${app.cookie-domain}") String cookieDomain,
@@ -83,7 +83,7 @@ public class AuthController {
         this.emailOtpService = emailOtpService;
         this.phoneVerificationService = phoneVerificationService;
         this.memberService = memberService;
-        this.memberPurgeService = memberPurgeService;
+        this.memberWithdrawalService = memberWithdrawalService;
         this.customerJwtVerifier = customerJwtVerifier;
         this.messages = messages;
         this.cookieDomain = cookieDomain;
@@ -469,12 +469,12 @@ public class AuthController {
      *
      * <p>예전에는 {@code withdrawn_at} 만 세팅하는 soft withdraw 였는데, 그러면
      * {@code member_addresses} 의 수령인명·연락처·주소가 그대로 남아 개인정보 파기가 되지 않았다
-     * (auth.api#40). 지금은 관리자 삭제와 <b>같은</b> {@link MemberPurgeService} 를 쓴다.
+     * (auth.api#40). 지금은 관리자 삭제와 <b>같은</b> {@link MemberWithdrawalService} 를 쓴다.
      *
      * <p>주문 이력(order.api)은 전자상거래법상 보존 대상이라 지우지 않는다.
      */
     @DeleteMapping("/api/auth/me")
-    public ResponseEntity<Void> deleteMe(
+    public ResponseEntity<?> deleteMe(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @CookieValue(value = ACCESS_TOKEN_COOKIE, required = false) String accessToken) {
         CustomerPrincipal principal = customerJwtVerifier.verifyRequest(authorization, accessToken);
@@ -482,18 +482,13 @@ public class AuthController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        // 로컬 파기를 먼저 한다. Keycloak 을 먼저 지우면 sub 를 못 찾아 로컬 개인정보가 고아로 남는다.
-        String keycloakUserId = principal.userId();
+        // 실패하면 쿠키와 Keycloak 계정을 그대로 두어 고객이 다시 탈퇴할 수 있게 한다(gateway#446).
         try {
-            memberPurgeService.purgeLocalData(keycloakUserId);
-        } catch (Exception e) {
-            log.warn("로컬 회원 개인정보 파기 중 오류 발생: sub={}", keycloakUserId, e);
-        }
-
-        try {
-            keycloakClient.deleteUserById(keycloakUserId);
-        } catch (Exception e) {
-            log.warn("Keycloak 사용자 삭제 중 오류 발생: sub={}", keycloakUserId, e);
+            memberWithdrawalService.withdraw(principal.userId());
+        } catch (RuntimeException e) {
+            log.error("회원 탈퇴 처리 실패: sub={}", principal.userId(), e);
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(new ErrorResponse("WITHDRAWAL_FAILED"));
         }
 
         return ResponseEntity.ok()

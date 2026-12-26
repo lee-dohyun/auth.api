@@ -29,7 +29,7 @@ import com.dh.auth.config.Messages;
 import com.dh.auth.security.KeycloakClient;
 import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
-import com.dh.auth.service.MemberPurgeService;
+import com.dh.auth.service.MemberWithdrawalService;
 import com.dh.auth.service.MemberService;
 import com.dh.auth.service.PhoneVerificationService;
 
@@ -70,7 +70,7 @@ class AuthControllerOAuthCallbackTest {
                         mock(EmailOtpService.class),
                         mock(PhoneVerificationService.class),
                         memberService,
-                        mock(MemberPurgeService.class),
+                        mock(MemberWithdrawalService.class),
                         mock(CustomerJwtVerifier.class),
                         mock(Messages.class),
                         ".posselect.com",
