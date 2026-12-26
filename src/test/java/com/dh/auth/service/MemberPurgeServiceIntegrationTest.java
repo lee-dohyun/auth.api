@@ -3,6 +3,7 @@ package com.dh.auth.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -46,6 +48,12 @@ class MemberPurgeServiceIntegrationTest {
 
     @Autowired
     private MemberPurgeService memberPurgeService;
+
+    @Autowired
+    private InquiryService inquiryService;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @Autowired
     private MemberRepository memberRepository;
@@ -89,6 +97,38 @@ class MemberPurgeServiceIntegrationTest {
 
         assertThat(result.memberExisted()).isFalse();
         assertThat(result.addresses()).isZero();
+    }
+
+    @Test
+    @DisplayName("문의일부터 3년이 지난 문의만 지운다: 탈퇴는 그 회원 것만, 매일 배치는 모두")
+    void 삼년_지난_문의만_지운다() {
+        jdbc.update("DELETE FROM customer_inquiries");
+        String leaver = UUID.randomUUID().toString();
+        String other = UUID.randomUUID().toString();
+        for (String sub : new String[] {leaver, other}) {
+            givenInquiry(sub, "3 years 1 hour");
+            givenInquiry(sub, "2 years 11 months");
+        }
+
+        assertThat(memberPurgeService.purgeLocalData(leaver).expiredInquiries()).isEqualTo(1);
+        assertThat(inquiryCount(leaver)).isEqualTo(1);
+        assertThat(inquiryCount(other)).isEqualTo(2);
+
+        assertThat(inquiryService.purgeExpired(Instant.now())).isEqualTo(1);
+        assertThat(inquiryService.purgeExpired(Instant.now())).isZero();
+        assertThat(inquiryCount(leaver)).isEqualTo(1);
+        assertThat(inquiryCount(other)).isEqualTo(1);
+    }
+
+    private void givenInquiry(String sub, String age) {
+        jdbc.update("""
+                INSERT INTO customer_inquiries (user_id, category, title, content, created_at)
+                VALUES (?, 'OTHER', '제목', '내용', now() - CAST(? AS interval))
+                """, sub, age);
+    }
+
+    private int inquiryCount(String sub) {
+        return jdbc.queryForObject("SELECT count(*) FROM customer_inquiries WHERE user_id = ?", Integer.class, sub);
     }
 
     @Test

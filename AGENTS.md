@@ -111,6 +111,12 @@ self-hosted runner(`k3s-home`)가 `kubectl set image deployment/auth-api -n cust
   하나 늘고 서명 검증이 필요한데(gateway `PUBLIC_EXACT_PATHS`), 이 네트워크에서 Solapi 웹훅 공식 문서
   (`docs.solapi.com`)에 접근이 안 돼 정확한 payload/서명 스펙을 확인할 수 없었다 — 확인 후 웹훅으로 갈아탈
   가치가 있으면 별도 이슈로.
+- **회원 탈퇴** (`MemberWithdrawalService`, gateway#446): 고객 탈퇴와 관리자 삭제가 같이 쓴다. ① 회원 정보 파기 +
+  `member_purge_tasks` 기록(한 트랜잭션) → ② product.api `POST /internal/member-data/purge` → ③ Keycloak 계정 삭제.
+  ①·③ 실패는 5xx(고객 탈퇴는 503)이고 계정이 남아 다시 탈퇴할 수 있다. ② 실패는 탈퇴를 막지 않고 `MemberPurgeRetryScheduler` 가 성공할
+  때까지 재시도한다(1분 → 최대 1시간 간격, 5번째부터 ERROR 로그). 끝난 요청 행은 지우므로 **`member_purge_tasks` 에 남은 행은
+  아직 파기되지 않은 회원**이다. 1:1 문의는 문의일부터 3년 뒤 `CustomerInquiryPurgeScheduler` 가 지운다.
+  회원에 연결된 테이블을 새로 만들면 `MemberPurgeService` 에도 처리를 넣는다.
 - **회원 도메인**: `members`(=`keycloak_user_id` 유니크 앵커, 현재 등급, 현재 인증 전화번호, 마케팅 동의/시각),
   `member_grades`(등급 정책 마스터 — 등급을 코드에 하드코딩하지 말 것), `member_grade_history`,
   `member_addresses`(배송지 N개, 기본 배송지 플래그), `phone_verifications`(인증 이력) / `phone_otp_attempts`,

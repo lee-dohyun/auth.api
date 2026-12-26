@@ -21,7 +21,7 @@ import com.dh.auth.audit.AdminAuditLogger;
 import com.dh.auth.entity.Member;
 import com.dh.auth.repository.MemberRepository;
 import com.dh.auth.security.KeycloakClient;
-import com.dh.auth.service.MemberPurgeService;
+import com.dh.auth.service.MemberWithdrawalService;
 
 /**
  * {@link AdminMemberController#list} 배치 조회·null 안전 계약 단위 검증.
@@ -30,10 +30,10 @@ class AdminMemberControllerTest {
 
     private final KeycloakClient keycloakClient = mock(KeycloakClient.class);
     private final MemberRepository memberRepository = mock(MemberRepository.class);
-    private final MemberPurgeService memberPurgeService = mock(MemberPurgeService.class);
+    private final MemberWithdrawalService memberWithdrawalService = mock(MemberWithdrawalService.class);
     private final AdminAuditLogger auditLogger = mock(AdminAuditLogger.class);
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(
-            new AdminMemberController(keycloakClient, memberRepository, memberPurgeService, auditLogger)).build();
+            new AdminMemberController(keycloakClient, memberRepository, memberWithdrawalService, auditLogger)).build();
 
     @Test
     @DisplayName("currentGrade 가 null 인 회원이어도 NPE 없이 gradeName=null 로 반환하고 배치 조회는 1회만 호출한다")

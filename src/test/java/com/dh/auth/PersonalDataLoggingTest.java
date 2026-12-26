@@ -30,7 +30,7 @@ import com.dh.auth.dto.AuthDtos.SignupRequest;
 import com.dh.auth.security.KeycloakClient;
 import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
-import com.dh.auth.service.MemberPurgeService;
+import com.dh.auth.service.MemberWithdrawalService;
 import com.dh.auth.service.MemberService;
 import com.dh.auth.service.PhoneVerificationService;
 import com.dh.auth.service.sms.MockSmsProvider;
@@ -64,7 +64,7 @@ class PersonalDataLoggingTest {
             emailOtpService,
             phoneVerificationService,
             memberService,
-            mock(MemberPurgeService.class),
+            mock(MemberWithdrawalService.class),
             mock(CustomerJwtVerifier.class),
             mock(Messages.class),
             ".posselect.com",

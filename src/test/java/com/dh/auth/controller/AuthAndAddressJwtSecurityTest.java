@@ -36,7 +36,7 @@ import com.dh.auth.security.KeycloakClient;
 import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
 import com.dh.auth.service.MemberAddressService;
-import com.dh.auth.service.MemberPurgeService;
+import com.dh.auth.service.MemberWithdrawalService;
 import com.dh.auth.service.MemberService;
 import com.dh.auth.service.PhoneVerificationService;
 
@@ -54,7 +54,7 @@ class AuthAndAddressJwtSecurityTest {
 
     private KeycloakClient keycloakClient;
     private MemberService memberService;
-    private MemberPurgeService memberPurgeService;
+    private MemberWithdrawalService memberWithdrawalService;
     private MemberAddressService memberAddressService;
     private Messages messages;
     private CustomerJwtVerifier verifier;
@@ -64,7 +64,7 @@ class AuthAndAddressJwtSecurityTest {
     void setUp() {
         keycloakClient = mock(KeycloakClient.class);
         memberService = mock(MemberService.class);
-        memberPurgeService = mock(MemberPurgeService.class);
+        memberWithdrawalService = mock(MemberWithdrawalService.class);
         memberAddressService = mock(MemberAddressService.class);
         messages = mock(Messages.class);
         when(messages.get("profile.emailInUse")).thenReturn("이미 사용 중인 이메일입니다.");
@@ -78,7 +78,7 @@ class AuthAndAddressJwtSecurityTest {
                 mock(EmailOtpService.class),
                 mock(PhoneVerificationService.class),
                 memberService,
-                memberPurgeService,
+                memberWithdrawalService,
                 verifier,
                 messages,
                 ".posselect.com",
@@ -131,7 +131,7 @@ class AuthAndAddressJwtSecurityTest {
                 .andExpect(status().isUnauthorized());
 
         verify(keycloakClient, never()).updateUserById(any(), any(), any(), any(), any(), any());
-        verify(memberPurgeService, never()).purgeLocalData(any());
+        verify(memberWithdrawalService, never()).withdraw(any());
         verify(memberAddressService, never()).list(any());
     }
 
@@ -154,8 +154,7 @@ class AuthAndAddressJwtSecurityTest {
 
         mvc.perform(delete("/api/auth/me").header("Authorization", BEARER))
                 .andExpect(status().isOk());
-        verify(memberPurgeService).purgeLocalData("sub-real-1");
-        verify(keycloakClient).deleteUserById("sub-real-1");
+        verify(memberWithdrawalService).withdraw("sub-real-1");
     }
 
     @Test

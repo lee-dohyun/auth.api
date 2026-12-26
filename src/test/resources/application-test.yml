@@ -22,3 +22,8 @@ sms:
 member-grade:
   scheduler:
     enabled: false
+
+# H2 스키마는 엔티티에서 만들어져 member_purge_tasks 가 없다.
+member-purge:
+  scheduler:
+    enabled: false

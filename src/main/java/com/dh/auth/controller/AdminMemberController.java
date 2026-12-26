@@ -31,6 +31,7 @@ import com.dh.auth.entity.Member;
 import com.dh.auth.repository.MemberRepository;
 import com.dh.auth.security.KeycloakClient;
 import com.dh.auth.service.MemberPurgeService;
+import com.dh.auth.service.MemberWithdrawalService;
 
 /**
  * 관리자 회원 관리 API.
@@ -50,17 +51,17 @@ public class AdminMemberController {
 
     private final KeycloakClient keycloakClient;
     private final MemberRepository memberRepository;
-    private final MemberPurgeService memberPurgeService;
+    private final MemberWithdrawalService memberWithdrawalService;
     private final AdminAuditLogger adminAuditLogger;
 
     public AdminMemberController(
             KeycloakClient keycloakClient,
             MemberRepository memberRepository,
-            MemberPurgeService memberPurgeService,
+            MemberWithdrawalService memberWithdrawalService,
             AdminAuditLogger adminAuditLogger) {
         this.keycloakClient = keycloakClient;
         this.memberRepository = memberRepository;
-        this.memberPurgeService = memberPurgeService;
+        this.memberWithdrawalService = memberWithdrawalService;
         this.adminAuditLogger = adminAuditLogger;
     }
 
@@ -101,6 +102,8 @@ public class AdminMemberController {
     /**
      * 회원 파기 — 로컬 개인정보를 지우고 Keycloak 계정을 삭제한다.
      *
+     * <p>실제 처리는 고객 탈퇴와 같은 {@link MemberWithdrawalService} 가 한다.
+     *
      * <p><b>순서가 중요하다.</b> 로컬 파기를 먼저 하고 Keycloak 을 나중에 지운다. 반대로 하면
      * Keycloak 이 지워진 뒤 로컬 파기가 실패했을 때 남은 개인정보를 찾아낼 신원 정보가 사라진다.
      * 로컬 파기는 트랜잭션이고 Keycloak 호출은 그 <b>바깥</b>이다(캐논: 트랜잭션 안에서 원격 HTTP 금지).
@@ -116,14 +119,15 @@ public class AdminMemberController {
         Optional<KeycloakClient.AdminUserSummary> target = keycloakClient.findUserById(keycloakUserId);
         boolean localOnly = target.isEmpty();
 
-        MemberPurgeService.PurgeResult purged = memberPurgeService.purgeLocalData(keycloakUserId);
+        MemberWithdrawalService.WithdrawalResult result = memberWithdrawalService.withdraw(keycloakUserId);
+        MemberPurgeService.PurgeResult purged = result.local();
 
         // Keycloak 에도 없고 로컬에도 없으면 지울 대상 자체가 없었다는 뜻이다.
         if (localOnly && !purged.memberExisted()) {
             return ResponseEntity.notFound().build();
         }
 
-        boolean keycloakDeleted = !localOnly && keycloakClient.deleteUserById(keycloakUserId);
+        boolean keycloakDeleted = result.keycloakDeleted();
 
         log.info("관리자 회원 파기: sub={} by={} keycloakDeleted={} local(addr={}, grade={}, phone={})",
                 keycloakUserId,
@@ -135,10 +139,12 @@ public class AdminMemberController {
 
         adminAuditLogger.record(admin, "MEMBER_DELETE", "MEMBER", keycloakUserId,
                 "keycloakDeleted=" + keycloakDeleted
+                        + ", productDataPurged=" + result.productDataPurged()
                         + ", localMemberExisted=" + purged.memberExisted()
                         + ", addresses=" + purged.addresses()
                         + ", gradeHistories=" + purged.gradeHistories()
-                        + ", phoneVerifications=" + purged.phoneVerifications());
+                        + ", phoneVerifications=" + purged.phoneVerifications()
+                        + ", expiredInquiries=" + purged.expiredInquiries());
 
         return ResponseEntity.ok(new MemberDeleteResponse(
                 keycloakUserId,
