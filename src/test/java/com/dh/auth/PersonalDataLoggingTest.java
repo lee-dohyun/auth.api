@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -71,9 +72,9 @@ class PersonalDataLoggingTest {
 
     @BeforeEach
     void setUp() {
-        KeycloakClient.TokenResponse token = new KeycloakClient.TokenResponse("access", 300, "refresh", 1800);
+        KeycloakClient.TokenResponse token = new KeycloakClient.TokenResponse("access", 300, "refresh", false);
         KeycloakClient.UserInfo user = new KeycloakClient.UserInfo(SUB, EMAIL, NAME, true);
-        when(keycloakClient.passwordGrant(anyString(), anyString())).thenReturn(token);
+        when(keycloakClient.passwordGrant(anyString(), anyString(), anyBoolean())).thenReturn(token);
         when(keycloakClient.authorizationCodeGrant(anyString(), anyString())).thenReturn(token);
         when(keycloakClient.findUser(EMAIL)).thenReturn(user);
         when(keycloakClient.userInfo("access")).thenReturn(user);

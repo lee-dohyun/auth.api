@@ -53,7 +53,7 @@ class AuthControllerOAuthCallbackTest {
         keycloakClient = mock(KeycloakClient.class);
         memberService = mock(MemberService.class);
         when(keycloakClient.authorizationCodeGrant(eq("code-1"), anyString()))
-                .thenReturn(new KeycloakClient.TokenResponse("access", 300, "refresh", 1800));
+                .thenReturn(new KeycloakClient.TokenResponse("access", 300, "refresh", false));
         when(keycloakClient.userInfo("access"))
                 .thenReturn(new KeycloakClient.UserInfo("sub-1", "social@example.com", "홍길동", true));
         when(memberService.existsByKeycloakUserId("sub-1")).thenReturn(true);

@@ -1,8 +1,11 @@
 package com.dh.auth.controller;
 
+import java.time.Duration;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
@@ -55,6 +58,16 @@ public class AuthController {
     private static final String ACCESS_TOKEN_COOKIE = "ACCESS_TOKEN";
     private static final String REFRESH_TOKEN_COOKIE = "REFRESH_TOKEN";
     private static final String REFRESH_TOKEN_PATH = "/api/auth";
+    /** 로그인한 브라우저라는 표시. 토큰이 아니며 화면(posselect-shell)이 읽는다(gateway#445). */
+    private static final String LOGIN_SESSION_COOKIE = "LOGIN_SESSION";
+    /** 액세스 토큰이 아직 유효하다는 표시. 사라지면 화면이 다음 요청 전에 갱신한다. */
+    private static final String LOGIN_FRESH_COOKIE = "LOGIN_FRESH";
+    /** 액세스 토큰 만료보다 이만큼 먼저 LOGIN_FRESH 를 없애 만료 직전 요청이 실패하지 않게 한다. */
+    private static final long FRESH_MARGIN_SECONDS = 60;
+    /** 「로그인 상태 유지」를 켰을 때의 유지 기간. 갱신할 때마다 다시 14일이 된다. */
+    private static final long REMEMBER_ME_SECONDS = Duration.ofDays(14).toSeconds();
+    /** Max-Age 를 생략해 브라우저를 닫으면 사라지는 쿠키로 만든다. */
+    private static final long BROWSER_SESSION = -1;
 
     private final String cookieDomain;
     private final String frontendBaseUrl;
@@ -216,21 +229,9 @@ public class AuthController {
             return redirectToAuthError("sync_failed");
         }
 
-        ResponseCookie accessCookie = ResponseCookie.from(ACCESS_TOKEN_COOKIE, token.accessToken())
-                .domain(cookieDomain)
-                .httpOnly(true)
-                .secure(true)
-                .path("/")
-                .maxAge(token.expiresInSeconds())
-                .sameSite("Lax")
-                .build();
-
-        ResponseCookie refreshCookie = refreshCookie(token.refreshToken(), token.refreshExpiresInSeconds());
-
         return ResponseEntity.status(HttpStatus.FOUND)
                 .header("Location", landingPath)
-                .header("Set-Cookie", accessCookie.toString())
-                .header("Set-Cookie", refreshCookie.toString())
+                .headers(headers -> addLoginCookies(headers, token))
                 .header("Set-Cookie", clearedOAuthStateCookie().toString())
                 .build();
     }
@@ -324,7 +325,8 @@ public class AuthController {
     public ResponseEntity<?> login(@RequestBody LoginRequest request) {
         KeycloakClient.TokenResponse token;
         try {
-            token = keycloakClient.passwordGrant(request.email(), request.password());
+            token = keycloakClient.passwordGrant(
+                    request.email(), request.password(), Boolean.TRUE.equals(request.rememberMe()));
         } catch (HttpClientErrorException e) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
@@ -337,32 +339,19 @@ public class AuthController {
 
         log.info("로그인 성공 - 고객번호={}", user.id());
 
-        ResponseCookie accessCookie = ResponseCookie.from(ACCESS_TOKEN_COOKIE, token.accessToken())
-                .domain(cookieDomain)
-                .httpOnly(true)
-                .secure(true)
-                .path("/")
-                .maxAge(token.expiresInSeconds())
-                .sameSite("Lax")
-                .build();
-
-        ResponseEntity.BodyBuilder response = ResponseEntity.ok().header("Set-Cookie", accessCookie.toString());
-        if (Boolean.TRUE.equals(request.rememberMe())) {
-            response.header("Set-Cookie", refreshCookie(token.refreshToken(), token.refreshExpiresInSeconds()).toString());
-        }
-        return response.build();
+        return ResponseEntity.ok().headers(headers -> addLoginCookies(headers, token)).build();
     }
 
     /**
-     * "로그인 상태 유지"로 로그인한 경우 프론트가 액세스 토큰 만료 전에 주기 호출하는 엔드포인트.
-     * REFRESH_TOKEN 쿠키가 없거나 만료/폐기된 경우 401을 반환 — 이 경우 프론트는 재발급을
-     * 포기하고 다음 보호된 페이지 접근 시 자연스럽게 재로그인으로 유도된다.
+     * 액세스 토큰이 만료됐거나 곧 만료될 때 화면이 다음 요청 전에 호출한다(gateway#445).
+     * REFRESH_TOKEN 쿠키가 없거나 만료/폐기된 경우 401을 반환하고 로그인 쿠키를 모두 지운다.
+     * 여러 탭이 같은 토큰으로 동시에 불러도 된다 — 렐름이 쓴 리프레시 토큰을 폐기하지 않는다(revokeRefreshToken=false).
      */
     @PostMapping("/api/auth/refresh")
     public ResponseEntity<Void> refresh(
             @CookieValue(value = REFRESH_TOKEN_COOKIE, required = false) String refreshToken) {
         if (refreshToken == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).headers(this::clearLoginCookies).build();
         }
 
         KeycloakClient.TokenResponse token;
@@ -370,24 +359,11 @@ public class AuthController {
             token = keycloakClient.refreshToken(refreshToken);
         } catch (HttpClientErrorException e) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .header("Set-Cookie", clearedCookie(ACCESS_TOKEN_COOKIE, "/").toString())
-                    .header("Set-Cookie", clearedCookie(REFRESH_TOKEN_COOKIE, REFRESH_TOKEN_PATH).toString())
+                    .headers(this::clearLoginCookies)
                     .build();
         }
 
-        ResponseCookie accessCookie = ResponseCookie.from(ACCESS_TOKEN_COOKIE, token.accessToken())
-                .domain(cookieDomain)
-                .httpOnly(true)
-                .secure(true)
-                .path("/")
-                .maxAge(token.expiresInSeconds())
-                .sameSite("Lax")
-                .build();
-
-        return ResponseEntity.ok()
-                .header("Set-Cookie", accessCookie.toString())
-                .header("Set-Cookie", refreshCookie(token.refreshToken(), token.refreshExpiresInSeconds()).toString())
-                .build();
+        return ResponseEntity.ok().headers(headers -> addLoginCookies(headers, token)).build();
     }
 
     /**
@@ -457,10 +433,18 @@ public class AuthController {
     }
 
     @PostMapping("/api/auth/logout")
-    public ResponseEntity<Void> logout() {
+    public ResponseEntity<Void> logout(
+            @CookieValue(value = REFRESH_TOKEN_COOKIE, required = false) String refreshToken) {
+        if (refreshToken != null) {
+            try {
+                keycloakClient.logout(refreshToken);
+            } catch (RestClientException e) {
+                // 이미 끝난 세션이거나 Keycloak 장애 — 이 브라우저의 쿠키는 그래도 지운다.
+                log.warn("Keycloak 세션 종료 실패 - {}", e.getClass().getSimpleName());
+            }
+        }
         return ResponseEntity.ok()
-                .header("Set-Cookie", clearedCookie(ACCESS_TOKEN_COOKIE, "/").toString())
-                .header("Set-Cookie", clearedCookie(REFRESH_TOKEN_COOKIE, REFRESH_TOKEN_PATH).toString())
+                .headers(this::clearLoginCookies)
                 .build();
     }
 
@@ -492,31 +476,36 @@ public class AuthController {
         }
 
         return ResponseEntity.ok()
-                .header("Set-Cookie", clearedCookie(ACCESS_TOKEN_COOKIE, "/").toString())
-                .header("Set-Cookie", clearedCookie(REFRESH_TOKEN_COOKIE, REFRESH_TOKEN_PATH).toString())
+                .headers(this::clearLoginCookies)
                 .build();
     }
 
-    private ResponseCookie clearedCookie(String name, String path) {
-        return ResponseCookie.from(name, "")
+    private void addLoginCookies(HttpHeaders headers, KeycloakClient.TokenResponse token) {
+        long sessionMaxAge = token.offline() ? REMEMBER_ME_SECONDS : BROWSER_SESSION;
+        long freshMaxAge = Math.max(0, token.expiresInSeconds() - FRESH_MARGIN_SECONDS);
+        addCookie(headers, ACCESS_TOKEN_COOKIE, token.accessToken(), "/", true, token.expiresInSeconds());
+        addCookie(headers, REFRESH_TOKEN_COOKIE, token.refreshToken(), REFRESH_TOKEN_PATH, true, sessionMaxAge);
+        addCookie(headers, LOGIN_SESSION_COOKIE, "1", "/", false, sessionMaxAge);
+        addCookie(headers, LOGIN_FRESH_COOKIE, "1", "/", false, freshMaxAge);
+    }
+
+    private void clearLoginCookies(HttpHeaders headers) {
+        addCookie(headers, ACCESS_TOKEN_COOKIE, "", "/", true, 0);
+        addCookie(headers, REFRESH_TOKEN_COOKIE, "", REFRESH_TOKEN_PATH, true, 0);
+        addCookie(headers, LOGIN_SESSION_COOKIE, "", "/", false, 0);
+        addCookie(headers, LOGIN_FRESH_COOKIE, "", "/", false, 0);
+    }
+
+    private void addCookie(HttpHeaders headers, String name, String value, String path, boolean httpOnly, long maxAge) {
+        headers.add(HttpHeaders.SET_COOKIE, ResponseCookie.from(name, value)
                 .domain(cookieDomain)
-                .httpOnly(true)
+                .httpOnly(httpOnly)
                 .secure(true)
                 .path(path)
-                .maxAge(0)
+                .maxAge(maxAge)
                 .sameSite("Lax")
-                .build();
-    }
-
-    private ResponseCookie refreshCookie(String refreshToken, long expiresInSeconds) {
-        return ResponseCookie.from(REFRESH_TOKEN_COOKIE, refreshToken)
-                .domain(cookieDomain)
-                .httpOnly(true)
-                .secure(true)
-                .path(REFRESH_TOKEN_PATH)
-                .maxAge(expiresInSeconds)
-                .sameSite("Lax")
-                .build();
+                .build()
+                .toString());
     }
 
     /** user@example.com -> u***@example.com */
