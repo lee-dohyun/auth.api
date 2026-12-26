@@ -30,8 +30,12 @@ public class KeycloakClient {
     private static final String ATTR_RESET_EXPIRES_AT = "passwordResetExpiresAt";
     private static final long RESET_TOKEN_TTL_MILLIS = 60L * 60 * 1000; // 1시간
 
+    /**
+     * @param offline 「로그인 상태 유지」로 발급된 오프라인 토큰이면 true. 일반 세션 토큰은 30분 동안 쓰지 않으면
+     *                만료되고, 오프라인 토큰은 갱신할 때마다 수명이 연장된다(gateway#445).
+     */
     public record TokenResponse(
-            String accessToken, long expiresInSeconds, String refreshToken, long refreshExpiresInSeconds) {
+            String accessToken, long expiresInSeconds, String refreshToken, boolean offline) {
     }
 
     /** 로그인 시도 결과 — 비밀번호는 맞았지만 이메일 미인증이면 emailVerified=false로 구분한다. */
@@ -59,16 +63,18 @@ public class KeycloakClient {
      * emailVerified=false인 계정도 비밀번호만 맞으면 토큰 자체는 정상 발급됨(Keycloak은 ROPC에서
      * required action을 강제하지 않음) — 실제 로그인 허용 여부는 이 토큰과 별개로
      * Admin API로 emailVerified를 조회해서 컨트롤러가 판단한다.
+     *
+     * <p>rememberMe 면 {@code offline_access} 를 요청한다. 일반 세션은 렐름의 유휴 30분에 묶여 14일을 유지할 수 없다.
      */
     @SuppressWarnings("unchecked")
-    public TokenResponse passwordGrant(String email, String password) {
+    public TokenResponse passwordGrant(String email, String password, boolean rememberMe) {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "password");
         form.add("client_id", clientId);
         form.add("client_secret", clientSecret);
         form.add("username", email);
         form.add("password", password);
-        form.add("scope", "openid profile email");
+        form.add("scope", rememberMe ? "openid profile email offline_access" : "openid profile email");
 
         Map<String, Object> body = restClient.post()
                 .uri("/realms/{realm}/protocol/openid-connect/token", realm)
@@ -80,7 +86,7 @@ public class KeycloakClient {
     }
 
     /**
-     * "로그인 상태 유지" 체크 시 발급된 REFRESH_TOKEN 쿠키로 새 액세스 토큰을 받는다.
+     * REFRESH_TOKEN 쿠키로 새 액세스 토큰을 받는다.
      * Keycloak이 기본으로 리프레시 토큰을 회전(rotate)시켜 응답에 새 refresh_token을 함께
      * 내려주므로, 호출부는 반환된 TokenResponse의 refreshToken으로 쿠키를 갱신해야 한다.
      */
@@ -102,12 +108,26 @@ public class KeycloakClient {
     }
 
     private TokenResponse toTokenResponse(Map<String, Object> body) {
-        Object refreshExpiresIn = body.get("refresh_expires_in");
+        String scope = (String) body.get("scope");
         return new TokenResponse(
                 (String) body.get("access_token"),
                 ((Number) body.get("expires_in")).longValue(),
                 (String) body.get("refresh_token"),
-                refreshExpiresIn == null ? 0 : ((Number) refreshExpiresIn).longValue());
+                scope != null && List.of(scope.split(" ")).contains("offline_access"));
+    }
+
+    /** 리프레시 토큰이 속한 Keycloak 세션을 끝낸다. 이후 같은 세션의 토큰으로는 갱신할 수 없다(gateway#445). */
+    public void logout(String refreshToken) {
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("client_id", clientId);
+        form.add("client_secret", clientSecret);
+        form.add("refresh_token", refreshToken);
+
+        restClient.post()
+                .uri("/realms/{realm}/protocol/openid-connect/logout", realm)
+                .body(form)
+                .retrieve()
+                .toBodilessEntity();
     }
 
     /**
@@ -352,6 +372,13 @@ public class KeycloakClient {
 
         // 정책 위반이면 여기서 예외가 나고 아래 토큰 삭제까지 가지 않는다 — 같은 링크로 다시 시도할 수 있다.
         setPassword(token, userId, newPassword);
+
+        // 비밀번호를 잊었거나 도용당해 바꾸는 경우이므로 14일짜리 로그인까지 모든 기기에서 끊는다(gateway#445).
+        restClient.post()
+                .uri("/admin/realms/{realm}/users/{id}/logout", realm, userId)
+                .header("Authorization", "Bearer " + token)
+                .retrieve()
+                .toBodilessEntity();
 
         Map<String, Object> clearAttrs = Map.of("attributes", Map.of());
         restClient.put()
