@@ -18,4 +18,14 @@ public class AccountProvisionerConfig {
             @Value("${partner-signup.provisioner-client-secret}") String clientSecret) {
         return new RealmAccountProvisioner(keycloakUrl, realm, clientId, clientSecret);
     }
+
+    /** staff 렐름 계정 발급(gateway#434). 직원 계정을 만들 수 있는 유일한 앱 자격증명이다. */
+    @Bean
+    RealmAccountProvisioner staffAccountProvisioner(
+            @Value("${keycloak.url}") String keycloakUrl,
+            @Value("${staff-signup.realm}") String realm,
+            @Value("${staff-signup.provisioner-client-id}") String clientId,
+            @Value("${staff-signup.provisioner-client-secret}") String clientSecret) {
+        return new RealmAccountProvisioner(keycloakUrl, realm, clientId, clientSecret);
+    }
 }

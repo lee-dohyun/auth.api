@@ -146,6 +146,20 @@ class AdminAuthInterceptorTest {
     }
 
     @Test
+    @DisplayName("직원 가입 심사 API(/api/admin/staff-signups)는 SYSTEM_ADMIN 만 통과한다 (gateway#434)")
+    void 직원_가입_심사_API는_최고_관리자만() throws Exception {
+        String path = "/api/admin/staff-signups/x/approve";
+        givenToken(new AdminPrincipal("root@posselect.com", Set.of("SYSTEM_ADMIN")));
+        assertThat(interceptor.preHandle(request("POST", path), new MockHttpServletResponse(), null)).isTrue();
+
+        givenToken(new AdminPrincipal("staff@posselect.com",
+                Set.of("PARTNER", "MEMBER_MANAGER", "ORDER_MANAGER", "PRODUCT_MANAGER")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertThat(interceptor.preHandle(request("POST", path), response, null)).isFalse();
+        assertThat(response.getStatus()).isEqualTo(403);
+    }
+
+    @Test
     @DisplayName("공지사항·FAQ API(/api/admin/notices, /api/admin/faqs)는 MEMBER_MANAGER/SYSTEM_ADMIN 만 통과한다 (gateway#417)")
     void 공지와_FAQ_관리_API도_역할을_본다() throws Exception {
         for (String path : new String[] { "/api/admin/notices", "/api/admin/faqs/x" }) {

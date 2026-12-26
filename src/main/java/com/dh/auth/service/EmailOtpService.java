@@ -131,6 +131,7 @@ public class EmailOtpService {
         return switch (purpose) {
             case CUSTOMER_SIGNUP -> "email.otp.body";
             case PARTNER_SIGNUP -> "email.otp.body.partner";
+            case STAFF_SIGNUP -> "email.otp.body.staff";
         };
     }
 }

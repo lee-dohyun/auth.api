@@ -5,5 +5,7 @@ public enum SignupPurpose {
     /** 고객 회원가입 */
     CUSTOMER_SIGNUP,
     /** 협력사(판매자) 입점 신청 */
-    PARTNER_SIGNUP
+    PARTNER_SIGNUP,
+    /** 관리자 화면 직원 가입 신청 (gateway#434) */
+    STAFF_SIGNUP
 }
