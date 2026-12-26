@@ -131,6 +131,21 @@ class AdminAuthInterceptorTest {
     }
 
     @Test
+    @DisplayName("협력사 가입 계정 열기 API(/api/admin/partner-signups)는 PARTNER/SYSTEM_ADMIN 만 통과한다 (gateway#433)")
+    void 협력사_가입_계정_API도_역할을_본다() throws Exception {
+        String path = "/api/admin/partner-signups/1/account";
+        for (String role : new String[] { "PARTNER", "SYSTEM_ADMIN" }) {
+            givenToken(new AdminPrincipal("staff@posselect.com", Set.of(role)));
+            assertThat(interceptor.preHandle(request("POST", path), new MockHttpServletResponse(), null)).isTrue();
+        }
+
+        givenToken(new AdminPrincipal("staff@posselect.com", Set.of("MEMBER_MANAGER", "ORDER_MANAGER", "PRODUCT_MANAGER")));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertThat(interceptor.preHandle(request("POST", path), response, null)).isFalse();
+        assertThat(response.getStatus()).isEqualTo(403);
+    }
+
+    @Test
     @DisplayName("공지사항·FAQ API(/api/admin/notices, /api/admin/faqs)는 MEMBER_MANAGER/SYSTEM_ADMIN 만 통과한다 (gateway#417)")
     void 공지와_FAQ_관리_API도_역할을_본다() throws Exception {
         for (String path : new String[] { "/api/admin/notices", "/api/admin/faqs/x" }) {
