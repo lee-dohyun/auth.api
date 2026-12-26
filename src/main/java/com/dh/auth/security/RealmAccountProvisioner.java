@@ -2,6 +2,8 @@ package com.dh.auth.security;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -11,6 +13,7 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 /**
  * 승인된 가입 신청의 계정을 Keycloak 렐름에 만든다 (gateway#433). 고객 렐름은 {@link KeycloakClient} 가 맡는다.
@@ -73,6 +76,32 @@ public class RealmAccountProvisioner {
                 (String) u.get("id"),
                 (String) u.get("username"),
                 (Map<String, List<String>>) u.getOrDefault("attributes", Map.of())));
+    }
+
+    /**
+     * 렐름 역할을 준다. 이미 가진 역할은 그대로라 여러 번 불러도 된다. 역할 이름은 Keycloak 이 이 서비스 계정에
+     * 허용한 목록에서 찾으므로 view-realm 권한이 필요 없다.
+     *
+     * @throws RestClientException 렐름에 없거나 줄 수 없는 역할이 있으면 아무것도 주지 않는다
+     */
+    @SuppressWarnings("unchecked")
+    public void grantRealmRoles(String userId, Collection<String> roleNames) {
+        String authorization = "Bearer " + serviceAccountToken();
+        String path = "/admin/realms/{realm}/users/{id}/role-mappings/realm";
+        List<Map<String, Object>> assigned = restClient.get().uri(path, realm, userId)
+                .header("Authorization", authorization).retrieve().body(List.class);
+        List<Map<String, Object>> available = restClient.get().uri(path + "/available", realm, userId)
+                .header("Authorization", authorization).retrieve().body(List.class);
+        List<String> missing = new ArrayList<>(roleNames);
+        assigned.forEach(role -> missing.remove((String) role.get("name")));
+        List<Map<String, Object>> toGrant = available.stream().filter(r -> missing.contains(r.get("name"))).toList();
+        if (toGrant.size() != missing.size()) {
+            throw new RestClientException("렐름에 없거나 줄 수 없는 역할이 있다: " + missing);
+        }
+        if (!toGrant.isEmpty()) {
+            restClient.post().uri(path, realm, userId).header("Authorization", authorization)
+                    .body(toGrant).retrieve().toBodilessEntity();
+        }
     }
 
     private String serviceAccountToken() {

@@ -44,6 +44,8 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
             "/api/admin/business-inquiries", new String[] { "PARTNER", "SYSTEM_ADMIN" },
             // 화면으로 가입한 판매자의 계정 열기(gateway#433). product.api 의 판매자 심사와 같은 역할이 맡는다.
             "/api/admin/partner-signups", new String[] { "PARTNER", "SYSTEM_ADMIN" },
+            // 직원 가입 심사와 역할 지정(gateway#434). 권한을 주는 일이라 SYSTEM_ADMIN 만 한다.
+            "/api/admin/staff-signups", new String[] { "SYSTEM_ADMIN" },
             // 공지사항·FAQ 관리(gateway#417). 고객 안내라 1:1 문의와 같은 역할이 맡는다.
             "/api/admin/notices", new String[] { "MEMBER_MANAGER", "SYSTEM_ADMIN" },
             "/api/admin/faqs", new String[] { "MEMBER_MANAGER", "SYSTEM_ADMIN" },

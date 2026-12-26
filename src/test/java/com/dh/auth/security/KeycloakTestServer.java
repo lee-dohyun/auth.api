@@ -136,4 +136,17 @@ final class KeycloakTestServer {
                 .body(wanted)
                 .retrieve().toBodilessEntity();
     }
+
+    static void createRealmRole(String realm, String name) {
+        ADMIN.post().uri("/admin/realms/{realm}/roles", realm).body(Map.of("name", name))
+                .retrieve().toBodilessEntity();
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<String> realmRolesOf(String realm, String userId) {
+        List<Map<String, Object>> roles = ADMIN.get()
+                .uri("/admin/realms/{realm}/users/{id}/role-mappings/realm", realm, userId)
+                .retrieve().body(List.class);
+        return roles.stream().map(r -> (String) r.get("name")).toList();
+    }
 }
