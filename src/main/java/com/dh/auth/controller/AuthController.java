@@ -39,6 +39,7 @@ import com.dh.auth.dto.AuthDtos.UpdateMarketingRequest;
 import com.dh.auth.dto.AuthDtos.UpdateMeRequest;
 import com.dh.auth.dto.AuthDtos.VerifyEmailRequest;
 import com.dh.auth.entity.Member;
+import com.dh.auth.entity.SignupPurpose;
 import com.dh.auth.security.KeycloakClient;
 import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
@@ -105,7 +106,8 @@ public class AuthController {
 
     @PostMapping("/api/auth/signup")
     public ResponseEntity<?> signup(@Valid @RequestBody SignupRequest request) {
-        if (!emailOtpService.isVerified(request.email(), request.emailVerificationToken())) {
+        if (!emailOtpService.isVerified(
+                request.email(), SignupPurpose.CUSTOMER_SIGNUP, request.emailVerificationToken())) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(new ErrorResponse("EMAIL_NOT_VERIFIED"));
         }

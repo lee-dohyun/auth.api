@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.dh.auth.entity.EmailVerification;
+import com.dh.auth.entity.SignupPurpose;
 import com.dh.auth.repository.EmailVerificationRepository;
 import com.dh.auth.service.EmailOtpService.EmailOtpException;
 import com.dh.auth.service.EmailOtpService.EmailOtpThrottledException;
@@ -37,14 +38,14 @@ class EmailOtpStore {
 
     /** 발송 제한을 확인하고 새 인증번호를 저장한다. */
     @Transactional
-    public String issue(String email) {
+    public String issue(String email, SignupPurpose purpose) {
         String normalized = normalize(email);
         LocalDateTime now = LocalDateTime.now();
         String code = String.format("%06d", random.nextInt(1_000_000));
 
-        EmailVerification found = repository.findByEmailForUpdate(normalized).orElse(null);
+        EmailVerification found = repository.findForUpdate(normalized, purpose).orElse(null);
         if (found == null) {
-            repository.saveAndFlush(new EmailVerification(normalized, code, now, OTP_TTL));
+            repository.saveAndFlush(new EmailVerification(normalized, purpose, code, now, OTP_TTL));
             return code;
         }
         Duration elapsed = Duration.between(found.getLastSentAt(), now);
@@ -68,9 +69,9 @@ class EmailOtpStore {
      * <p>{@code noRollbackFor} 가 없으면 불일치 예외가 오류 횟수 증가까지 되돌려 횟수 제한이 무력해진다.
      */
     @Transactional(noRollbackFor = EmailOtpException.class)
-    public String verify(String email, String submittedCode) {
+    public String verify(String email, SignupPurpose purpose, String submittedCode) {
         LocalDateTime now = LocalDateTime.now();
-        EmailVerification found = repository.findByEmailForUpdate(normalize(email))
+        EmailVerification found = repository.findForUpdate(normalize(email), purpose)
                 .filter(v -> v.getOtpCode() != null)
                 .orElseThrow(() -> new EmailOtpException("otp.notRequested"));
         if (found.getOtpExpiresAt().isBefore(now)) {
@@ -93,14 +94,29 @@ class EmailOtpStore {
      * 만들어지므로 다시 써도 409 이고, 휴대폰 번호 중복 등으로 가입이 거절된 사람이 고쳐서 다시 낼 수 있어야 한다.
      */
     @Transactional(readOnly = true)
-    public boolean isVerified(String email, String token) {
+    public boolean isVerified(String email, SignupPurpose purpose, String token) {
         if (token == null || token.isBlank()) {
             return false;
         }
-        return repository.findByEmail(normalize(email))
-                .filter(v -> token.equals(v.getVerificationToken()))
-                .filter(v -> v.getVerifiedAt().plus(SIGNUP_WINDOW).isAfter(LocalDateTime.now()))
+        return repository.findByEmailAndPurpose(normalize(email), purpose)
+                .filter(v -> isValidToken(v, token))
                 .isPresent();
+    }
+
+    /** {@link #isVerified} 와 같은 확인을 행을 잠근 채 한다. 호출한 쪽의 트랜잭션이 끝날 때까지 잠긴다. */
+    @Transactional
+    public boolean lockVerified(String email, SignupPurpose purpose, String token) {
+        return repository.findForUpdate(normalize(email), purpose)
+                .filter(v -> isValidToken(v, token))
+                .isPresent();
+    }
+
+    /** 신청이 끝난 토큰을 소진한다. 이미 다른 값으로 바뀌었으면 그대로 둔다. */
+    @Transactional
+    public void consume(String email, SignupPurpose purpose, String token) {
+        repository.findForUpdate(normalize(email), purpose)
+                .filter(v -> token.equals(v.getVerificationToken()))
+                .ifPresent(EmailVerification::consumeToken);
     }
 
     @Transactional
@@ -108,7 +124,12 @@ class EmailOtpStore {
         return repository.deleteLastSentBefore(LocalDateTime.now().minus(SEND_WINDOW));
     }
 
-    private static String normalize(String email) {
+    private static boolean isValidToken(EmailVerification verification, String token) {
+        return token.equals(verification.getVerificationToken())
+                && verification.getVerifiedAt().plus(SIGNUP_WINDOW).isAfter(LocalDateTime.now());
+    }
+
+    static String normalize(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
     }
 }

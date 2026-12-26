@@ -42,6 +42,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.dh.auth.controller.AuthController;
 import com.dh.auth.controller.EmailOtpController;
+import com.dh.auth.entity.SignupPurpose;
 import com.dh.auth.repository.MemberRepository;
 import com.dh.auth.security.KeycloakClient;
 
@@ -252,7 +253,7 @@ class EmailOtpSignupIntegrationTest {
         String token = verified("keep@example.com");
         rewind("61 seconds");
         assertThat(send("keep@example.com").getStatus()).isEqualTo(200);
-        assertThat(emailOtpService.isVerified("keep@example.com", token)).isTrue();
+        assertThat(emailOtpService.isVerified("keep@example.com", SignupPurpose.CUSTOMER_SIGNUP, token)).isTrue();
     }
 
     @Test

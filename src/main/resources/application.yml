@@ -86,6 +86,12 @@ keycloak:
   client-id: ${KEYCLOAK_CLIENT_ID:auth-api-backend}
   client-secret: ${KEYCLOAK_CLIENT_SECRET:}
 
+# 협력사 화면 가입(gateway#433). 승인된 판매자의 계정을 partner 렐름에 만드는 서비스 계정.
+partner-signup:
+  realm: ${PARTNER_REALM:partner}
+  provisioner-client-id: ${PARTNER_PROVISIONER_CLIENT_ID:}
+  provisioner-client-secret: ${PARTNER_PROVISIONER_CLIENT_SECRET:}
+
 # 관리자 화면(admin.front)이 보내는 토큰은 고객용 customer realm 이 아니라 staff realm 에서
 # 발급된다. product.api / order.api 도 같은 값을 쓴다 — 셋이 어긋나면 한 서비스만 403 이 된다.
 admin:
