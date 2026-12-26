@@ -27,6 +27,7 @@ import com.dh.auth.config.Messages;
 import com.dh.auth.controller.AuthController;
 import com.dh.auth.dto.AuthDtos.LoginRequest;
 import com.dh.auth.dto.AuthDtos.SignupRequest;
+import com.dh.auth.entity.SignupPurpose;
 import com.dh.auth.security.KeycloakClient;
 import com.dh.auth.service.EmailOtpService;
 import com.dh.auth.service.EmailVerificationService;
@@ -78,7 +79,7 @@ class PersonalDataLoggingTest {
         when(keycloakClient.authorizationCodeGrant(anyString(), anyString())).thenReturn(token);
         when(keycloakClient.findUser(EMAIL)).thenReturn(user);
         when(keycloakClient.userInfo("access")).thenReturn(user);
-        when(emailOtpService.isVerified(EMAIL, "token")).thenReturn(true);
+        when(emailOtpService.isVerified(EMAIL, SignupPurpose.CUSTOMER_SIGNUP, "token")).thenReturn(true);
         when(phoneVerificationService.isRecentlyVerified(PHONE)).thenReturn(true);
     }
 

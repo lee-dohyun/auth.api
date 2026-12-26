@@ -62,6 +62,10 @@ final class KeycloakTestServer {
         return new KeycloakClient(BASE_URL, realm, CLIENT_ID, CLIENT_SECRET);
     }
 
+    static RealmAccountProvisioner provisioner(String realm) {
+        return new RealmAccountProvisioner(BASE_URL, realm, CLIENT_ID, CLIENT_SECRET);
+    }
+
     /**
      * 관리자 로그인이 될 때까지 기다린다. Keycloak 은 HTTP 를 연 <b>뒤에</b> 부트스트랩 관리자를 만들어서,
      * {@code /realms/master} 가 200 이어도 잠깐 401(user_not_found)이 난다(2026-12-22 실측, auth.api#99).

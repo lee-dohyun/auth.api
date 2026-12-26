@@ -5,12 +5,14 @@ import java.time.LocalDateTime;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** 회원가입 이메일 인증번호의 발송·확인 상태 (auth.api#110). 주소당 한 행이고 하루 뒤 파기된다. */
+/** 가입 이메일 인증번호의 발송·확인 상태 (auth.api#110). 주소와 용도마다 한 행이고 하루 뒤 파기된다. */
 @Entity
 @Table(name = "email_verifications")
 public class EmailVerification {
@@ -19,8 +21,12 @@ public class EmailVerification {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "email", nullable = false, unique = true, length = 254)
+    @Column(name = "email", nullable = false, length = 254)
     private String email;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "purpose", nullable = false, length = 20)
+    private SignupPurpose purpose;
 
     @Column(name = "otp_code", length = 6)
     private String otpCode;
@@ -49,8 +55,9 @@ public class EmailVerification {
     protected EmailVerification() {
     }
 
-    public EmailVerification(String email, String otpCode, LocalDateTime now, Duration ttl) {
+    public EmailVerification(String email, SignupPurpose purpose, String otpCode, LocalDateTime now, Duration ttl) {
         this.email = email;
+        this.purpose = purpose;
         this.sendWindowStartedAt = now;
         issue(otpCode, now, ttl);
     }
@@ -81,6 +88,12 @@ public class EmailVerification {
         this.otpCode = null;
         this.verificationToken = token;
         this.verifiedAt = now;
+    }
+
+    /** 토큰을 소진한다 — 같은 확인으로 신청을 두 번 낼 수 없게 한다. */
+    public void consumeToken() {
+        this.verificationToken = null;
+        this.verifiedAt = null;
     }
 
     public String getEmail() {

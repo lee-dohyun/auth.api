@@ -11,9 +11,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import com.dh.auth.config.Messages;
+import com.dh.auth.entity.SignupPurpose;
 
 /**
- * 회원가입 이메일 인증번호 발송·확인 (auth.api#110). 문자 인증을 끈 동안 가입의 본인 확인을 맡는다.
+ * 가입 이메일 인증번호 발송·확인 (auth.api#110). 고객·협력사 가입이 함께 쓰고 용도로 가른다(gateway#433). 문자 인증을 끈 동안 가입의 본인 확인을 맡는다.
  *
  * <p>이미 가입된 주소에도 똑같이 보내고 똑같이 답한다. 가입 여부는 주소의 주인임을 확인한 뒤(가입 요청의 409)에만
  * 드러난다.
@@ -76,17 +77,17 @@ public class EmailOtpService {
      * 인증번호를 저장(커밋)한 뒤 메일을 보낸다. 메일 서버가 2초 안에 거절하면 실패로 알리고, 그때까지 답이 없으면
      * 발송을 계속 두고 성공으로 답한다. 메일 서버가 받은 뒤의 반송은 여기서 알 수 없다(gateway#358).
      */
-    public void sendOtp(String email) {
+    public void sendOtp(String email, SignupPurpose purpose) {
         String code;
         try {
-            code = store.issue(email);
+            code = store.issue(email, purpose);
         } catch (DataIntegrityViolationException e) {
             // 같은 주소의 첫 요청 두 개가 겹쳤다 — 한쪽이 방금 보냈다.
             throw new EmailOtpThrottledException("otp.cooldown", EmailOtpStore.RESEND_COOLDOWN.toSeconds());
         }
 
         String subject = messages.get("email.otp.subject", mailService.brandName());
-        String body = messages.get("email.otp.body", code, String.valueOf(EmailOtpStore.OTP_TTL.toMinutes()));
+        String body = messages.get(bodyKey(purpose), code, String.valueOf(EmailOtpStore.OTP_TTL.toMinutes()));
         CompletableFuture<Void> sending = new CompletableFuture<>();
         Thread.ofVirtual().name("email-otp").start(() -> {
             try {
@@ -110,15 +111,26 @@ public class EmailOtpService {
     }
 
     /** @return 가입 요청에 실을 토큰 */
-    public String verifyOtp(String email, String code) {
-        return store.verify(email, code);
+    public String verifyOtp(String email, SignupPurpose purpose, String code) {
+        return store.verify(email, purpose, code);
     }
 
     public int purgeExpired() {
         return store.purgeExpired();
     }
 
-    public boolean isVerified(String email, String token) {
-        return store.isVerified(email, token);
+    public boolean isVerified(String email, SignupPurpose purpose, String token) {
+        return store.isVerified(email, purpose, token);
+    }
+
+    public void consume(String email, SignupPurpose purpose, String token) {
+        store.consume(email, purpose, token);
+    }
+
+    private static String bodyKey(SignupPurpose purpose) {
+        return switch (purpose) {
+            case CUSTOMER_SIGNUP -> "email.otp.body";
+            case PARTNER_SIGNUP -> "email.otp.body.partner";
+        };
     }
 }
