@@ -49,7 +49,7 @@ class AuthControllerCallbackLandingTest {
         keycloakClient = mock(KeycloakClient.class);
         memberService = mock(MemberService.class);
         when(keycloakClient.authorizationCodeGrant(eq("code-1"), anyString()))
-                .thenReturn(new KeycloakClient.TokenResponse("access", 300, "refresh", 1800));
+                .thenReturn(new KeycloakClient.TokenResponse("access", 300, "refresh", false));
         when(keycloakClient.userInfo("access"))
                 .thenReturn(new KeycloakClient.UserInfo(SUB, "social@example.com", "홍길동", true));
         mvc = MockMvcBuilders
