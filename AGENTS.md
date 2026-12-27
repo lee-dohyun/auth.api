@@ -27,8 +27,13 @@ gateway가 Keycloak의 JWKS로 직접 한다. 이 저장소에 JWT 서명 코드
 ./gradlew build          # 컴파일 + 테스트 + build/libs/*.jar
 ./gradlew test           # 테스트만 (JUnit 5)
 ./gradlew test --tests com.dh.auth.service.PhoneVerificationServiceTest   # 단일 테스트 클래스
+./gradlew updateOpenApi  # docs/openapi.json 을 코드에서 다시 만든다
 ./gradlew bootRun        # 로컬 실행 (Postgres + Keycloak 필요, 아래 참고)
 ```
+
+**API 를 바꾸면(경로·파라미터·요청/응답 DTO) `./gradlew updateOpenApi` 로 `docs/openapi.json` 을 다시 만들어 같은
+커밋에 넣는다.** 손으로 고치지 않는다. 어긋나면 `OpenApiSpecTest` 가 실패한다. `/internal/**` 는 싣지 않고 관리자 API 는
+싣는다(gateway#442). 스펙 생성기(springdoc)는 테스트 의존성이라 운영에는 `/v3/api-docs` 가 없다.
 
 푸시 전에 `./gradlew test`를 로컬에서 직접 돌려 성공을 확인한다. CI 에러에만 의존하지 말 것.
 
