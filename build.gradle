@@ -61,7 +61,7 @@ dependencies {
 	testRuntimeOnly 'com.h2database:h2'
 	// OpenAPI 스펙 생성기(gateway#442). 운영 jar 에 넣지 않으려고 테스트 의존성으로만 쓴다 - OpenApiSpecTest 가
 	// docs/openapi.json 을 만들고 대조한다. 3.0.x 가 Boot 4.0 용이고 3.1 부터는 Boot 4.1 이상을 기준으로 한다.
-	testImplementation 'org.springdoc:springdoc-openapi-starter-webmvc-api:3.0.3'
+	testImplementation 'org.springdoc:springdoc-openapi-starter-webmvc-api:3.3.1'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
